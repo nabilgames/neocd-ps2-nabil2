@@ -15,8 +15,8 @@ EE_OBJS = neocd.o pd4990a.o \
 	  cdrom/cdrom.o static/cdvdIrx.o cdrom/cdvd_rpc.o cdaudio/cdaudio.o \
 	  unzip/unzip.o unzip/zfile.o
 
-EE_CFLAGS += -O2 -funsigned-char -fno-exceptions -EL \
-	     -DINLINE="inline" -DLSB_FIRST -DROM_PADMAN \
+EE_CFLAGS += -O2 -std=gnu89 -fcommon -funsigned-char -fno-exceptions -EL \
+	     -DLSB_FIRST -DROM_PADMAN \
 	     -DCPU68K_USE_MUSASHI -DCPUZ80_MAMEZ80_CORE
 
 EE_INCS += -I. -I./gs -I$(PS2SDK)/ports/include -I$(PS2SDK)/ports/include/zlib -I$(PS2SDK)/sbv/include
