@@ -1,20 +1,20 @@
 /*
- *  menu.c
- *  Copyright (C) 2004-2005 Olivier "Evilo" Biot (PS2 Port)
+-  menu.c
+-  Copyright (C) 2004-2005 Olivier "Evilo" Biot (PS2 Port)
  *
- *  This program is free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License as published by
- *  the Free Software Foundation; either version 2 of the License, or
- *  (at your option) any later version.
+-  This program is free software; you can redistribute it and/or modify
+-  it under the terms of the GNU General Public License as published by
+-  the Free Software Foundation; either version 2 of the License, or
+-  (at your option) any later version.
  *
- *  This program is distributed in the hope that it will be useful,
- *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *  GNU General Public License for more details.
+-  This program is distributed in the hope that it will be useful,
+-  but WITHOUT ANY WARRANTY; without even the implied warranty of
+-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+-  GNU General Public License for more details.
  *
- *  You should have received a copy of the GNU General Public License
- *  along with this program; if not, write to the Free Software
- *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+-  You should have received a copy of the GNU General Public License
+-  along with this program; if not, write to the Free Software
+-  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
  
 
@@ -362,108 +362,10 @@ void IngameMenu()
 
 
 //------------------------------------------------------------------
-// display the splash/credit screen
+// display the splash/credit screen (disabled for direct auto-boot)
 void display_insertscreen(void)
 {
-
-   int cmpt=0;
-   char text[100];
-   static int scroll_delay = 0;
-   int i,dec=0;
-   
-   //gsClearScreen();
-   
-   while(1) 
-   {	
-   	
-   	cmpt++;
-	if(cmpt>81)cmpt=0;
-	
-	//gsClearScreen();
-	pipeSetZTestEnable(GS_DISABLE);
-	pipeRectFlat(0,0,320,machine_def.vdph,0,GS_SET_RGBA(0,0,0,0x80));
-	pipeSetZTestEnable(GS_ENABLE);
-	
-	//displayGPImageBuffer(splash);
-	
-	
-	// Upload into the beginning of texture mem (with texture-buffer width set to 256)
-	pipeTextureUpload(
-		gsGetTextureBufferBase(), 256,
-		0, 0, (int)GS_PSMCT32, (const unsigned char*)splash,
-		256, 256);
-	
-	
-	// Set-up the Texture (can do this outside the draw loop in this example, since we are only using one texture)
-	pipeTextureSet(
-		gsGetTextureBufferBase(), 256,
-		GS_TEX_SIZE_256, GS_TEX_SIZE_256,GS_PSMCT32, 
-		0, 0, 0, 0); 
-	
-	// Draw a moving, solid, textured rectangle, with our texture on it (at z=1)
-	pipeRectTexture(
-		  32, 0, 			// x1,y1
-		   0, 0, 			// u1,v1
-		   (256+32), 256,		// x2,y2
-		   256, 256, 		// u2,v2
-		   10, 				// z
-		   GS_SET_RGBA(0x80, 0x80, 0x80, 0x80));
-
-		   //GS_SET_RGBA(255, 255, 255, 200) // color
-		//); 
-
-	//146
-	
-#ifdef BETA
-	// Neocd/PS2 x.xb (c)Evilo '04 	
-	sprintf(text,"%s %c.%cc %s", neocd_ps2, (char)(VERSION2_MAJOR+0x30), (char)(VERSION2_MINOR+0x30), copyright);
-#else
-	// Neocd/PS2 x.x (c)Evilo '04 	
-	sprintf(text,"%s %c.%cc %s", neocd_ps2, (char)(VERSION2_MAJOR+0x30), (char)(VERSION2_MINOR+0x30), copyright);
-#endif
-	textCpixel(0,320,146, GS_SET_RGBA(0x80, 0x80, 0x80, 0x80)  ,0,0,12,text);
-	
-	//164
-	textCpixel(0,320,164, GS_SET_RGBA(0x80, 0x80, 0x80, 0x80)   ,0,0,12,official_homepage);
-	//172
-	textCpixel(0,320,172, GS_SET_RGBA(0x80, 0x80, 0x80, 0x80)   ,0,0,12,neocd_ps2scene);
-	
-
-	//196
-	if(cmpt<31)
-		textCpixel(0,320,198,GS_SET_RGBA(0x80, 0x80, 0x80, 0x80)	   ,0,0,12," - Insert a CD and/or Press X to continue - ");
-        else if (cmpt<64)
-        	textCpixel(0,320,198,GS_SET_RGBA(0x80, 0x80, 0x80, (63 - cmpt)),0,0,12," - Insert a CD and/or Press X to continue - ");
-
-	// 212
-	for(i=0;i<sizeof(credit_scroll_text);i++)
-           if((i*6-dec)<320 && (i*6-dec)>0) printch(i*6-dec,216+4,GS_SET_RGBA(104, 104, 104, 104),credit_scroll_text[i],0,0,12);	
-     
-     	if(--scroll_delay < 0) 
-     	{
-           dec++;
-           if(dec>(6*sizeof(credit_scroll_text)+1))dec=0;
-           scroll_delay = 0;
-     	}   
-
-
-	if (isButtonPressed (PAD_CROSS)) break;
-		
-			
-	// Flush the pipe, to draw the prims
-	pipeFlush(); 
-
-	// Indicate that we have finished drawing
-	gsDrawBufferComplete();
-
-	// if no new buffer is available for drawing, then wait until one is
-	while(!(gsIsDrawBufferAvailable()));
-
-	// once buffer is available then set the next display buffer and continue drawing
-	gsSetNextDrawBuffer(); 
-    	
-   } // end while  	
-
+	return;
 }
 
 // display the loading screen
