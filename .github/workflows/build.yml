@@ -19,16 +19,11 @@ jobs:
 
       - name: Compile NeoCD PS2
         run: |
-          env
-          find / -name "*ps2*gcc" 2>/dev/null || true
-          export PS2DEV=${PS2DEV:-/usr/local/ps2dev}
-          export PS2SDK=${PS2SDK:-$PS2DEV/ps2sdk}
+          export PS2DEV=/usr/local/ps2dev
+          export PS2SDK=$PS2DEV/ps2sdk
           export PATH=$PATH:$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin
-          IOP_COMPILER=$(basename $(find / -name "*-irx-gcc" -o -name "iop-gcc" 2>/dev/null | head -n 1))
-          EE_COMPILER=$(basename $(find / -name "*-elf-gcc" -o -name "ee-gcc" 2>/dev/null | head -n 1))
-          EE_CXX_COMPILER=$(basename $(find / -name "*-elf-g++" -o -name "ee-g++" 2>/dev/null | head -n 1))
           make clean || true
-          make IOP_CC="$IOP_COMPILER" IOP_LD="$IOP_COMPILER" EE_CC="$EE_COMPILER" EE_CXX="$EE_CXX_COMPILER" EE_LD="$EE_COMPILER"
+          make
 
       - name: Upload ELF Artifact
         uses: actions/upload-artifact@v4
