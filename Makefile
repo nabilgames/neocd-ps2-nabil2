@@ -15,7 +15,7 @@ EE_OBJS = neocd.o pd4990a.o \
 	  cdrom/cdrom.o static/cdvdIrx.o cdrom/cdvd_rpc.o cdaudio/cdaudio.o \
 	  unzip/unzip.o unzip/zfile.o
 
-EE_CFLAGS += -O2 -std=gnu89 -fcommon -funsigned-char -fno-exceptions -EL \
+EE_CFLAGS += -O2 -std=gnu89 -fcommon -Wno-error -funsigned-char -fno-exceptions -EL \
 	     -DLSB_FIRST -DROM_PADMAN \
 	     -DCPU68K_USE_MUSASHI -DCPUZ80_MAMEZ80_CORE
 
