@@ -23,7 +23,7 @@ jobs:
           export PS2SDK=$PS2DEV/ps2sdk
           export PATH=$PATH:$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin
           make clean || true
-          make
+          make IOP_CC=mipsel-ps2-irx-gcc IOP_LD=mipsel-ps2-irx-gcc EE_CC=mips64r5900el-ps2-elf-gcc EE_CXX=mips64r5900el-ps2-elf-g++ EE_LD=mips64r5900el-ps2-elf-gcc
 
       - name: Upload ELF Artifact
         uses: actions/upload-artifact@v4
