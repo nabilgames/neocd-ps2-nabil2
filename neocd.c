@@ -37,6 +37,10 @@
 #include <sbv_patches.h>
 
 extern int fioInit(void);
+extern unsigned char freesdIrx[];
+extern unsigned int size_freesdIrx;
+extern unsigned char audsrvIrx[];
+extern unsigned int size_audsrvIrx;
 
 #include "neocd.h"
 #include "video/video.h"
@@ -653,21 +657,17 @@ void loadModules(void)
     SifLoadModule("rom0:PADMAN", 0, NULL);
     SifLoadModule("rom0:MCMAN", 0, NULL);  	
     SifLoadModule("rom0:MCSERV", 0, NULL); 
+    SifLoadModule("rom0:CDVDMAN", 0, NULL);
+    SifLoadModule("rom0:CDVDFSV", 0, NULL);
     
-    //load cdvd irx
-    SifExecModuleBuffer(cdvdIrx_start, cdvdIrx_size, 0, NULL, &ret);
-    if (ret < 0)
-    {
-	printf("Failed to load module: libcdvd.irx \n");    
-    }
     // load freesd (libsd replacement)
-    SifExecModuleBuffer(freesdIrx_start, freesdIrx_size, 0, NULL, &ret);
+    SifExecModuleBuffer(freesdIrx, size_freesdIrx, 0, NULL, &ret);
     if (ret < 0)
     {
 	printf("Failed to load module: freesd.irx \n");    
     }
-    //load gawd audsrv irx    
-    SifExecModuleBuffer(audsrvIrx_start, audsrvIrx_size, 0, NULL, &ret);
+    //load audsrv irx    
+    SifExecModuleBuffer(audsrvIrx, size_audsrvIrx, 0, NULL, &ret);
     if (ret < 0)
     {
 	printf("Failed to load module: audsrv.irx \n");    
