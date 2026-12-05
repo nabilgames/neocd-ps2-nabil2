@@ -1,6 +1,6 @@
 EE_BIN = neocd.elf
 
-EE_OBJS = neocd.o pd4990a.o \
+EE_OBJS = neocd.o pd4990a.o gs/gsDriver.o \
 	  cpu_68k/cpu68k.o \
 	  cpu_68k/mc68000/m68kcpu.o cpu_68k/mc68000/m68kopac.o \
 	  cpu_68k/mc68000/m68kopdm.o cpu_68k/mc68000/m68kopnz.o cpu_68k/mc68000/m68kops.o \
@@ -24,8 +24,8 @@ EE_CFLAGS += -O2 -std=gnu89 -fcommon -Wno-error -funsigned-char -fno-exceptions 
 
 EE_INCS += -I. -I./gs -I./cpu_68k -I./cpu_68k/mc68000 -I$(PS2SDK)/ports/include -I$(PS2SDK)/ports/include/zlib -I$(PS2SDK)/sbv/include
 
-EE_LDFLAGS += -L./gs -L./gs/tool -L./static -L$(PS2SDK)/sbv/lib -L$(PS2SDK)/ports/lib
-EE_LIBS += -lpatches -lgs -laudsrv -lc -lm -lz -lcdvd -lmc -lpad -lgcc
+EE_LDFLAGS += -L./static -L$(PS2SDK)/sbv/lib -L$(PS2SDK)/ports/lib
+EE_LIBS += -lpatches -laudsrv -lc -lm -lz -lcdvd -lmc -lpad -lgcc
 
 all: $(EE_BIN)
 
