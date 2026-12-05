@@ -1,25 +1,30 @@
 /*
- *  bios.c - neocd/aes/mvs bios mngt
- *  Copyright (C) 2004-2005 Olivier "Evilo" Biot (PS2 Port)
+-  bios.c - neocd/aes/mvs bios mngt
+-  Copyright (C) 2004-2005 Olivier "Evilo" Biot (PS2 Port)
  *
- *  This program is free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License as published by
- *  the Free Software Foundation; either version 2 of the License, or
- *  (at your option) any later version.
+-  This program is free software; you can redistribute it and/or modify
+-  it under the terms of the GNU General Public License as published by
+-  the Free Software Foundation; either version 2 of the License, or
+-  (at your option) any later version.
  *
- *  This program is distributed in the hope that it will be useful,
- *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *  GNU General Public License for more details.
+-  This program is distributed in the hope that it will be useful,
+-  but WITHOUT ANY WARRANTY; without even the implied warranty of
+-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+-  GNU General Public License for more details.
  *
- *  You should have received a copy of the GNU General Public License
- *  along with this program; if not, write to the Free Software
- *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+-  You should have received a copy of the GNU General Public License
+-  along with this program; if not, write to the Free Software
+-  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
 
+extern int fioOpen(const char *name, int mode);
+extern int fioRead(int fd, void *ptr, int size);
+extern int fioClose(int fd);
 
 #include "neocd.h"
 #include "bios.h"
@@ -31,7 +36,6 @@ char	*neogeo_rom_fix_memory __attribute__((aligned(64))) = NULL;
 // patch the NGCD Bios
 int ngcdPatchBios()
 {
-	
 	// Check BIOS validity
 	printf("patching BIOS...");
 	
@@ -52,10 +56,6 @@ int ngcdPatchBios()
 	// Patch BIOS CDROM Check/
 	*((short*)(neogeo_rom_memory+0xB040)) = 0x4E71;
 	*((short*)(neogeo_rom_memory+0xB042)) = 0x4E71;
-	
-	// Patch BIOS upload command/
-	//*((short*)(neogeo_rom_memory+0x546)) = 0xFAC1; //mslug
-	//*((short*)(neogeo_rom_memory+0x548)) = 0x4E75;
 
 	// Patch BIOS CDDA check/
 	*((short*)(neogeo_rom_memory+0x56A)) = 0xFAC3;
@@ -69,20 +69,16 @@ int ngcdPatchBios()
 	//Trap exceptions/
 	*((short*)(neogeo_rom_memory+0xA5B6)) = 0x4AFC;
 	
-	//free(fixtmp);
-	//fixtmp=NULL;
 	printf("DONE!\n");
 	return 0;
-
 }
 
 /*----------------------
- * patch the AES Bios
- * WIP !! 
+- patch the AES Bios
+- WIP !! 
  *----------------------*/
 int aesPatchBios()
 {
-   
    /* Remove memory check for now */
    *((short*)(neogeo_rom_memory+(0x11b00))) = 0x4e71;
    *((short*)(neogeo_rom_memory+(0x11b02))) = 0x4e71;
@@ -91,15 +87,10 @@ int aesPatchBios()
    
    if (neogeo_rom_memory[0x11b01] == 0xba)
    {
-
-	/* standard bios */
-	//neogeo_has_trackball = 0;
 	*((short*)(neogeo_rom_memory+(0x11b1a))) = 0x1b6a;
    }		
    else 
    {
-     	/* special bios with trackball support */
-	//neogeo_has_trackball = 1;
 	*((short*)(neogeo_rom_memory+(0x11b1a))) = 0x0c94;
    }	
    
@@ -115,10 +106,7 @@ int aesPatchBios()
 	
    printf("DONE!\n");
    return 0;
-	
 }
-
-
 
 // load requested Bios into memory
 int initMachineBios(char *path_prefix, int bios) 
@@ -163,8 +151,6 @@ int initMachineBios(char *path_prefix, int bios)
 	case NCD_MACHINE :
 
 		// Load NGCD BIOS file
-  		
-   		// try first to load first the zip file
    		strcpy (romfile, path_prefix);
    		strcat (romfile, ZIP_NAME); // "Zipped BIOS"
    		
@@ -194,7 +180,6 @@ int initMachineBios(char *path_prefix, int bios)
 		}
 		
 		// read bios file
-		
 		if (zipped_bios)
 		   zread(fd, neogeo_rom_memory, 0x80000);
 		else
@@ -209,7 +194,6 @@ int initMachineBios(char *path_prefix, int bios)
 		if (zipped_bios)
 		   zip_close();
    		
-
 		// at this point bios is loaded into neogeo_rom_memory		   		
    		fixlen = 0x10000;
    		
@@ -227,12 +211,11 @@ int initMachineBios(char *path_prefix, int bios)
 		
 	case AES_MACHINE :
 		// Load AES/MVS BIOS file
+		strcpy (romfile, path_prefix);
 		strcat (romfile,"neo-geo.rom");
     		fd = fioOpen(romfile, O_RDONLY);
     		if (fd < 0 ) 
     		{
-			/* try new bios */
-			/* TODO: Load the bios accordingly to --country */
 			strcpy (romfile, path_prefix);
 			strcat (romfile,"sp-s2.sp1");
 			fd = fioOpen(romfile, O_RDONLY);
@@ -261,7 +244,6 @@ int initMachineBios(char *path_prefix, int bios)
 		fd = fioOpen(romfile, O_RDONLY);
 		if (fd < 0 ) 
 		{
-			/* try new bios */
 			strcpy (romfile, path_prefix);
 			strcat (romfile,"sfix.sfx");
 			fd = fioOpen(romfile, O_RDONLY);
@@ -297,7 +279,4 @@ int initMachineBios(char *path_prefix, int bios)
 	default :
 		return -1;
    }
-   // done !
-     
 }
-
