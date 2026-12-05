@@ -36,7 +36,6 @@
 #include <libmc.h>
 #include <sbv_patches.h>
 
-extern int fioInit(void);
 extern unsigned char freesdIrx[];
 extern unsigned int size_freesdIrx;
 extern unsigned char audsrvIrx[];
@@ -129,6 +128,7 @@ int	main(int argc, char* argv[])
 	printf("%d.%d\n",VERSION2_MAJOR,VERSION2_MINOR);
 	printf(VERSION3);
 	printf(AUTHOR);
+	fflush(stdout);
 	
 	// detect host : strip elf from path
 	if (argc == 0)  // argc == 0 usually means naplink..
@@ -178,20 +178,27 @@ int	main(int argc, char* argv[])
 
 	SifInitRpc(0);
 	printf("rpc init\n");
+	fflush(stdout);
   	
   	// load modules
   	loadModules();  	
+  	printf("modules loaded\n");
+  	fflush(stdout);
   	 	
   	// init CDROM
   	CDVD_Init();  
+  	printf("CDVD init done\n");
+  	fflush(stdout);
+
   	// init MC
   	mcInit(MC_TYPE_MC);
-  	//init fio
-	fioInit();
+  	printf("MC init done\n");
+  	fflush(stdout);
   	  		
 	// Video init
 	printf("\n");
 	printf("Initializing video.... ");
+	fflush(stdout);
 	result = video_init();
 	if (result==-1) 
 	{
@@ -205,6 +212,7 @@ int	main(int argc, char* argv[])
 	   printf("PAL MODE SET\n");
 	if (result==NTSC_MODE)
 	   printf("NTSC MODE SET\n");
+	fflush(stdout);
 	
 	// Initialize Memory Mapping
 	if (initialize_memmap(machine_def.machine_type)==-1)
@@ -226,7 +234,6 @@ int	main(int argc, char* argv[])
 	
 	printf("checking neocd settings...\n");
 	mc_readSettings();
-
 
 	// Initialise input
 	printf("Initialize input...\n");
@@ -257,7 +264,6 @@ int	main(int argc, char* argv[])
 	neogeo_run();
 
 	return 0;
-
 }
 
 //----------------------------------------------------------------------------
@@ -271,7 +277,6 @@ void	neogeo_init(void)
 void	neogeo_hreset(void)
 {
 	printf("\nNEOGEO Hard Reset...\n");
-	
 	
 	if (machine_def.machine_type == NCD_MACHINE)
 	{
@@ -287,14 +292,12 @@ void	neogeo_hreset(void)
 			memcpy(neogeo_prg_memory + 0x132000, patch, PATCH_LEN); 
 			swab(neogeo_prg_memory + 0x132000, neogeo_prg_memory + 0x132000, PATCH_LEN);
 			printf ("DONE \n");
-	
 		}
 	}
 	
 	// First time init
 	printf("m68K reset...\n");
 	
-	 // First time init 
    	M68K_Reset();
    	
    	M68K_SetPC(0xc0a822);
@@ -335,13 +338,11 @@ void	neogeo_hreset(void)
 	printf("init z80...\n");
 	_z80_init();
 	printf("all done...\n");
- 
 }	
 
 //----------------------------------------------------------------------------
 void neogeo_reset(void)
 {
-
 	printf("NEOGEO Soft Reset...\n");
 	
 	M68K_Reset();
@@ -373,10 +374,8 @@ void neogeo_reset(void)
 	}
 
 	printf("init z80...\n");
-
 	_z80_init();
 	printf("done...\n");
-
 }
 
 //----------------------------------------------------------------------------
@@ -424,7 +423,6 @@ void	neogeo_run(void)
 		neogeo_hreset();
 	}
 
-		
 	// Main loop
 	my_timer();
 
@@ -657,8 +655,6 @@ void loadModules(void)
     SifLoadModule("rom0:PADMAN", 0, NULL);
     SifLoadModule("rom0:MCMAN", 0, NULL);  	
     SifLoadModule("rom0:MCSERV", 0, NULL); 
-    SifLoadModule("rom0:CDVDMAN", 0, NULL);
-    SifLoadModule("rom0:CDVDFSV", 0, NULL);
     
     // load freesd (libsd replacement)
     SifExecModuleBuffer(freesdIrx, size_freesdIrx, 0, NULL, &ret);
@@ -666,7 +662,7 @@ void loadModules(void)
     {
 	printf("Failed to load module: freesd.irx \n");    
     }
-    //load audsrv irx    
+    // load audsrv irx    
     SifExecModuleBuffer(audsrvIrx, size_audsrvIrx, 0, NULL, &ret);
     if (ret < 0)
     {
