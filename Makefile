@@ -23,11 +23,15 @@ EE_CFLAGS += -O2 -std=gnu89 -fcommon -Wno-error -funsigned-char -fno-exceptions 
 EE_INCS += -I. -I./gs -I$(PS2SDK)/ports/include -I$(PS2SDK)/ports/include/zlib -I$(PS2SDK)/sbv/include
 
 EE_LDFLAGS += -L$(PS2SDK)/sbv/lib -L$(PS2SDK)/ports/lib -L./cpu_68k -L./static
-EE_LIBS += -lpatches -lcpu_68k -lcdvdfs -lgs -laudsrv -lc -lm -lz -lcdvd -lmc -lpad -lgcc
+EE_LIBS += -lpatches -lcpu_68k -lgs -laudsrv -lc -lm -lz -lcdvd -lmc -lpad -lgcc
 
-all: $(EE_BIN)
+all: build_cpu68k $(EE_BIN)
+
+build_cpu68k:
+	$(MAKE) -C cpu_68k
 
 clean:
+	$(MAKE) -C cpu_68k clean
 	@rm -f $(EE_BIN) $(EE_OBJS)
 
 static/freesdIrx.o: $(PS2SDK)/iop/irx/freesd.irx
