@@ -2,23 +2,7 @@
 -  neocd.c - Main file
 -  Copyright (C) 2001-2003 Foster (Original Code)
 -  Copyright (C) 2004-2005 Olivier "Evilo" Biot (PS2 Port)
- *
--  This program is free software; you can redistribute it and/or modify
--  it under the terms of the GNU General Public License as published by
--  the Free Software Foundation; either version 2 of the License, or
--  (at your option) any later version.
- *
--  This program is distributed in the hope that it will be useful,
--  but WITHOUT ANY WARRANTY; without even the implied warranty of
--  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
--  GNU General Public License for more details.
- *
--  You should have received a copy of the GNU General Public License
--  along with this program; if not, write to the Free Software
--  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-
-//-- Include Files -----------------------------------------------------------
 
 #include <tamtypes.h>
 #include <kernel.h>
@@ -48,17 +32,14 @@ extern unsigned int size_audsrvIrx;
 #include "static/patch.h"
 #include "misc/timer.h"
 
-//-- Global Variables --------------------------------------------------------
-
 int		neogeo_ipl_done = 0;
 unsigned char	config_game_name[128]  __attribute__((aligned(64)));
 char 		path_prefix[256]  __attribute__((aligned(64))) = "cdfs:\\NCDZ\\"; 
 
-int 		boot_mode = BOOT_UNKNOW; // by defaut
-int 		game_boot_mode = BOOT_HOST; // by defaut
+int 		boot_mode = BOOT_UNKNOW;
+int 		game_boot_mode = BOOT_HOST;
 
 static int frameskip_counter = 0;
-
 volatile int frame_counter = 0;
 
 int fps; 
@@ -66,42 +47,35 @@ extern unsigned vsync_freq;
    
 static unsigned lastime, mytime =0, elapsed, mycounter; 
 
-// default emulator settings
 struct_neocdSettings neocdSettings  = 
 {
 		(VERSION2_MAJOR * 10 + VERSION2_MINOR),
-		REGION_USA,	// Current region = USA
-		0,		// Filter: Nearest
-		1,		// SOUND: ON
+		REGION_USA,
+		0,
+		1,
 #ifdef BETA
-		1, 		// SHOW_FPS: ON
+		1,
 #else
-		0, 		// SHOW_FPS: OFF
+		0,
 #endif
-		0,		// frameskip
-		1,		// CDDA: ON
-		1,		// SAVE: ON
-		83, 40,		// PAL x/y offset
-		83, 25,		// NTSC x/y offset
-		0,		// FULLSCREEN
-		0,0,0		// RFU
+		0,
+		1,
+		1,
+		83, 40,
+		83, 25,
+		0,
+		0,0,0
 }; 
 
-// default runtime machine settings
-// won't be saved into the mc
 struct_machine machine_def = { 0,  0,   0,    0,
 			       0,  0,   0,    0,
 			       0,  0,   0,
-			       NCD_MACHINE  // default machine type
-			     }; // initialized later
+			       NCD_MACHINE
+			     };
 
-
-//-- 68K Core related stuff --------------------------------------------------
 int	mame_debug = 0;
 int	previouspc = 0;
 
-
-//-- Function Prototypes -----------------------------------------------------
 void	neogeo_init(void);
 void	neogeo_reset(void);
 void	neogeo_hreset(void);
@@ -118,19 +92,16 @@ void	neogeo_cdda_control(void);
 void	neogeo_do_cdda( int command, int trck_number_bcd);
 void	neogeo_read_gamename(void);
 
-//----------------------------------------------------------------------------
 int	main(int argc, char* argv[])
 {
 	int	result;
 	
-	// Displays version number, date and time
 	printf(VERSION1);
 	printf("%d.%d\n",VERSION2_MAJOR,VERSION2_MINOR);
 	printf(VERSION3);
 	printf(AUTHOR);
 	fflush(stdout);
 	
-	// detect host : strip elf from path
 	if (argc == 0)
     	{
 	        strcpy (path_prefix,"cdfs:\\NCDZ\\");
@@ -180,25 +151,20 @@ int	main(int argc, char* argv[])
 	printf("rpc init\n");
 	fflush(stdout);
   	
-  	// load modules
   	loadModules();  	
   	printf("modules loaded\n");
   	fflush(stdout);
   	 	
-  	// init CDROM & CDFS filesystem BEFORE loading BIOS
   	sceCdInit(SCECdINIT);
   	sceCdMmode(SCECdCDDA);
-  	CDVD_Init();
-  	CDVD_DiskReady(CdBlock);
-  	printf("CDVD & CDFS init done\n");
+  	sceCdDiskReady(0);
+  	printf("CDVD init done\n");
   	fflush(stdout);
 
-  	// init MC
   	mcInit(MC_TYPE_MC);
   	printf("MC init done\n");
   	fflush(stdout);
   	  		
-	// Video init
 	printf("\n");
 	printf("Initializing video.... ");
 	fflush(stdout);
@@ -208,7 +174,6 @@ int	main(int argc, char* argv[])
 		printf("failed !\n");
 		return 0;
 	}
-	// display the loading screen
 	display_loadingscreen();
 	
 	if (result==PAL_MODE)
@@ -217,51 +182,36 @@ int	main(int argc, char* argv[])
 	   printf("NTSC MODE SET\n");
 	fflush(stdout);
 	
-	// Initialize Memory Mapping
 	if (initialize_memmap(machine_def.machine_type)==-1)
 	{
 		printf("failed !\n");
 		return -1;
     	}
 	
-	// load BIOS (now cdfs: is mounted!)
 	if (initMachineBios(path_prefix, machine_def.machine_type)==-1)
 	{
 		printf("failed !\n");
 		return -1;
     	}
     	
-	// Init save
 	printf("checking save on MC0...\n");
 	mc_initSave();
 	
 	printf("checking neocd settings...\n");
 	mc_readSettings();
 
-	// Initialise input
 	printf("Initialize input...\n");
 	input_init();
 
-	// stop the cd spinning
-	sceCdStop();
-
-	// Auto-boot directly without splash/insert screen
 	display_loadingscreen();
 	
-	// Initialize CD-ROM
 	printf("Initialize cdrom...\n");
 	game_boot_mode = cdrom_init1();
 	
-	// Sound init
 	init_audio();
-	
-	// Cdda init
 	cdda_init();
-		
-	// timer init
 	timer_init();
 
-	// Initialize everything
 	neogeo_init();
 	pd4990a_init();
 	neogeo_run();
@@ -269,25 +219,21 @@ int	main(int argc, char* argv[])
 	return 0;
 }
 
-//----------------------------------------------------------------------------
 void	neogeo_init(void)
 {
  	printf("Reset M68K...\n");
 	M68K_Init();
 }
 
-//----------------------------------------------------------------------------
 void	neogeo_hreset(void)
 {
 	printf("\nNEOGEO Hard Reset...\n");
 	
 	if (machine_def.machine_type == NCD_MACHINE)
 	{
-		// read game name
 		neogeo_read_gamename();
 		printf ("Game Name : %s\n",config_game_name);
 	
-		// Special patch for Samurai Spirits RPG
 		if (strcmp((char *)config_game_name, "TEST PROGRAM USA") == 0)
 		{
 	  		strcpy((char *)config_game_name, "SAMURAI SPIRITS RPG");
@@ -298,7 +244,6 @@ void	neogeo_hreset(void)
 		}
 	}
 	
-	// First time init
 	printf("m68K reset...\n");
 	
    	M68K_Reset();
@@ -326,15 +271,11 @@ void	neogeo_hreset(void)
 
 	if (machine_def.machine_type == NCD_MACHINE)	
 	{
-     	    	// write region
 	     	m68k_write_memory_8(0x10FD83,neocdSettings.region);
-	     
-	     	// reset CDDA Tracks
 	     	cdda_get_disk_info();	     
 	}	
-	else // AES & MVS
+	else
 	{
-		// write region
 	     	*((short*)(neogeo_rom_memory+(0x0400))) = neocdSettings.region;
 	}	
 	
@@ -343,7 +284,6 @@ void	neogeo_hreset(void)
 	printf("all done...\n");
 }	
 
-//----------------------------------------------------------------------------
 void neogeo_reset(void)
 {
 	printf("NEOGEO Soft Reset...\n");
@@ -364,15 +304,12 @@ void neogeo_reset(void)
 	m68k_write_memory_32(0x10FDB6, 0);
 	m68k_write_memory_32(0x10FDBA, 0);
 	
-	// MACHINE SPECIFIC settings
 	if (machine_def.machine_type == NCD_MACHINE)	
 	{
-		// Set System Region
  	   	m68k_write_memory_8(0x10FD83,neocdSettings.region);
 	}   
-	else // AES & MVS
+	else
 	{
-		// Set System Region
 	   	*((short*)(neogeo_rom_memory+(0x0400))) = neocdSettings.region;
 	}
 
@@ -381,57 +318,48 @@ void neogeo_reset(void)
 	printf("done...\n");
 }
 
-//----------------------------------------------------------------------------
 void	neogeo_exception(void)
 {
 	printf("NEOGEO: Exception Trapped at %08x !\n", previouspc);
 	exit(0);
 }	
 
-//----------------------------------------------------------------------------
 void MC68000_Cause_Interrupt(int level)
 {
 	if (level >= 1 && level <= 7)
 	  M68K_SetIRQ(level);
 }
 
-//----------------------------------------------------------------------------
 void	neogeo_exit(void)
 {
 	printf("NEOGEO: Exit requested by software...\n");
 	exit(0);
 }
 
-//----------------------------------------------------------------------------
 void	neogeo_run(void)
 {
     	u16	i;
 
 	printf("START EMULATION...\n");
+	fflush(stdout);
 	
-	// If IPL.TXT not loaded, load it !
 	if (!neogeo_ipl_done)
 	{
-		// Process IPL.TXT
 		if (!cdrom_process_ipl())
 		{
 			printf("Error: Error while processing IPL.TXT.\n");
 			return;
 		}
 		
-		// copy game vectors
 		memcpy(neogeo_game_vectors, neogeo_prg_memory, 0x80 );
-		// Reset everything
 		neogeo_ipl_done = 1;
 		neogeo_hreset();
 	}
 
-	// Main loop
 	my_timer();
 
 	for(;;)
 	{
-		// Time management
 		 lastime = mytime;
 		 mytime  = timer_gettime();  
 		 elapsed = mytime-lastime;
@@ -463,15 +391,10 @@ void	neogeo_run(void)
 		    }
 		}
 
-		// One-vbl timeslice
 		M68K_Exec(machine_def.m68k_cycles);
-      		// raise irq
 		M68K_SetIRQ(2);
-		
-		// update pd4990a
 		pd4990a_addretrace();
 		
-		// check the watchdog
 		if (watchdog_counter > 0) {
 		    if (--watchdog_counter == 0) {
 			printf("reset caused by the watchdog\n");
@@ -479,7 +402,6 @@ void	neogeo_run(void)
 		    }
 		}
 		
-		// check for memcard writes
 		if (memcard_write > 0) {
 		   memcard_write--;
 		   if(memcard_write==0)
@@ -489,7 +411,6 @@ void	neogeo_run(void)
 		   }
 		}
 
-		// update audio buffer
 		if (neocdSettings.soundOn)
 		  play_audio();
 		
@@ -499,42 +420,34 @@ void	neogeo_run(void)
 			frameskip_counter = 0;
     		}  
 
-		// Update paddles
 		processEvents();
 					
-		// Check if there are pending commands for CDDA
 		if (neocdSettings.CDDAOn)
 		{
 		   neogeo_cdda_check();
 		   cdda_loop_check();
 		}
-
-	} // end loop
+	}
 
 	cdda_stop();
-		
 	return;
 }
 
-//----------------------------------------------------------------------------
 void inline neogeo_prio_switch(void)
 {
    return;
 }
 
-//----------------------------------------------------------------------------
 void not_implemented(void)
 {
 		printf("Error: This function isn't implemented.\n");
 }
 
-//----------------------------------------------------------------------------
 void neogeo_quit(void)
 {
 		exit(0);
 }
 
-//----------------------------------------------------------------------------
 void neogeo_cdda_check(void)
 {
 	int		offset;
@@ -549,14 +462,12 @@ void neogeo_cdda_check(void)
 	neogeo_do_cdda(subcpu_memspace[offset&0xFFFF], subcpu_memspace[(offset+1)&0xFFFF]);
 }
 
-//----------------------------------------------------------------------------
 void inline neogeo_cdda_control(void)
 {
     neogeo_do_cdda( (M68K_GetDReg(0)>>8)&0xFF,
                      M68K_GetDReg(0)&0xFF );
 }
 
-//----------------------------------------------------------------------------
 void  neogeo_do_cdda( int command, int track_number_bcd)
 {
 	int		track_number;
@@ -585,9 +496,6 @@ void  neogeo_do_cdda( int command, int track_number_bcd)
 	
 	if (neocdSettings.CDDAOn)
 	{
-#ifdef BETA
-	   printf ("CDDA command : %d\n", command);
-#endif
 	   switch( command )
 	   {
 		case	0:
@@ -597,9 +505,6 @@ void  neogeo_do_cdda( int command, int track_number_bcd)
 		case	3:
 		case	7:
 			track_number = ((track_number_bcd>>4)*10) + (track_number_bcd&0x0F);
-#ifdef BETA			
-			printf ("track_number : %d\n",track_number);
-#endif
 			if (track_number == 0)
 			{
 				cdda_resume();
@@ -619,7 +524,6 @@ void  neogeo_do_cdda( int command, int track_number_bcd)
         }
 }
 
-//----------------------------------------------------------------------------
 void neogeo_read_gamename(void)
 {
 	unsigned char	*Ptr;
@@ -637,9 +541,6 @@ void neogeo_read_gamename(void)
 	}
 }
 
-/*
-- loadModules()
- */
 void loadModules(void)
 {
     int ret;
@@ -652,13 +553,11 @@ void loadModules(void)
     SifLoadModule("rom0:MCMAN", 0, NULL);  	
     SifLoadModule("rom0:MCSERV", 0, NULL); 
     
-    // load freesd (libsd replacement)
     SifExecModuleBuffer(freesdIrx, size_freesdIrx, 0, NULL, &ret);
     if (ret < 0)
     {
 	printf("Failed to load module: freesd.irx \n");    
     }
-    // load audsrv irx    
     SifExecModuleBuffer(audsrvIrx, size_audsrvIrx, 0, NULL, &ret);
     if (ret < 0)
     {
