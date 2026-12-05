@@ -56,6 +56,11 @@ void display_errorMessage(char *msg)
 	fflush(stdout);
 }
 
+int IngameMenu(void)
+{
+	return 0;
+}
+
 int ingame_menu(void)
 {
 	return 0;
