@@ -18,7 +18,7 @@ EE_OBJS = neocd.o pd4990a.o gs/gsDriver.o \
 	  unzip/unzip.o unzip/zfile.o
 
 EE_CFLAGS += -O2 -std=gnu89 -fcommon -Wno-error -funsigned-char -fno-exceptions -EL \
-	     -DINLINE="inline" -DNEWLIB_PORT_AWARE -Dtimer_gettime=neocd_timer_gettime \
+	     -DINLINE="inline" -DNEWLIB_PORT_AWARE \
 	     -DLSB_FIRST -DROM_PADMAN \
 	     -DCPU68K_USE_MUSASHI -DCPUZ80_MAMEZ80_CORE
 
