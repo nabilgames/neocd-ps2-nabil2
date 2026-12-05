@@ -187,7 +187,7 @@ int	main(int argc, char* argv[])
   	 	
   	// init CDROM
   	sceCdInit(SCECdINIT);
-  	sceCdMmode(SCECdCD);
+  	sceCdMmode(SCECdCDDA);
   	printf("CDVD init done\n");
   	fflush(stdout);
 
