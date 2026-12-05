@@ -5,6 +5,14 @@
 #define O_RDONLY 0
 #endif
 
+#ifndef ZIP_NAME
+#define ZIP_NAME "neocd.zip"
+#endif
+
+#ifndef NCD_BIOS
+#define NCD_BIOS "neocd.bin"
+#endif
+
 extern char *neogeo_rom_memory;
 extern char *neogeo_rom_fix_memory;
 
