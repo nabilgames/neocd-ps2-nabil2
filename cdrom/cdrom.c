@@ -65,9 +65,17 @@ static unsigned char *cd_read_entire_file(const char *filename, u32 *out_size)
 	sceCdlFILE fp;
 	sceCdRMode mode;
 	char search_path[128];
+	char upper_name[64];
+	const char *prefixes[] = {
+		"\\NCDZ\\ROMS\\SUNSET RIDERS\\%s;1",
+		"\\NCDZ\\roms\\SUNSET RIDERS\\%s;1",
+		"\\NCDZ\\%s;1",
+		"\\%s;1",
+		NULL
+	};
 	u32 sectors;
 	unsigned char *buf;
-	int i;
+	int i, p, found = 0;
 
 	mode.trycount = 0;
 	mode.spindlctrl = SCECdSpinNom;
@@ -75,24 +83,21 @@ static unsigned char *cd_read_entire_file(const char *filename, u32 *out_size)
 
 	sceCdDiskReady(0);
 
-	/* Essayer en majuscules avec ;1 dans \NCDZ\ */
-	snprintf(search_path, sizeof(search_path), "\\NCDZ\\%s;1", filename);
-	for (i = 0; search_path[i]; i++) search_path[i] = toupper((unsigned char)search_path[i]);
+	snprintf(upper_name, sizeof(upper_name), "%s", filename);
+	for (i = 0; upper_name[i]; i++) upper_name[i] = toupper((unsigned char)upper_name[i]);
 
-	if (sceCdSearchFile(&fp, search_path) != 1) {
-		/* Essayer en minuscules */
-		snprintf(search_path, sizeof(search_path), "\\NCDZ\\%s;1", filename);
-		for (i = 0; search_path[i]; i++) search_path[i] = tolower((unsigned char)search_path[i]);
-		if (sceCdSearchFile(&fp, search_path) != 1) {
-			/* Essayer à la racine */
-			snprintf(search_path, sizeof(search_path), "\\%s;1", filename);
-			for (i = 0; search_path[i]; i++) search_path[i] = toupper((unsigned char)search_path[i]);
-			if (sceCdSearchFile(&fp, search_path) != 1) {
-				printf("CDVD: File not found: %s\n", filename);
-				fflush(stdout);
-				return NULL;
-			}
-		}
+	for (p = 0; prefixes[p] != NULL && !found; p++) {
+		snprintf(search_path, sizeof(search_path), prefixes[p], upper_name);
+		if (sceCdSearchFile(&fp, search_path) == 1) { found = 1; break; }
+
+		snprintf(search_path, sizeof(search_path), prefixes[p], filename);
+		if (sceCdSearchFile(&fp, search_path) == 1) { found = 1; break; }
+	}
+
+	if (!found) {
+		printf("CDVD: File not found: %s\n", filename);
+		fflush(stdout);
+		return NULL;
 	}
 
 	sectors = (fp.size + 2047) / 2048;
@@ -113,8 +118,9 @@ int cdrom_init1(void)
     fflush(stdout);
 
     sceCdDiskReady(0);
-    if (sceCdSearchFile(&fp, "\\NCDZ\\IPL.TXT;1") == 1 ||
-        sceCdSearchFile(&fp, "\\NCDZ\\ipl.txt;1") == 1 ||
+    if (sceCdSearchFile(&fp, "\\NCDZ\\ROMS\\SUNSET RIDERS\\IPL.TXT;1") == 1 ||
+        sceCdSearchFile(&fp, "\\NCDZ\\roms\\SUNSET RIDERS\\IPL.TXT;1") == 1 ||
+        sceCdSearchFile(&fp, "\\NCDZ\\IPL.TXT;1") == 1 ||
         sceCdSearchFile(&fp, "\\IPL.TXT;1") == 1) {
         printf("NeogeoCD Disc detected! (IPL.TXT size=%u)\n", (unsigned int)fp.size);
         fflush(stdout);
