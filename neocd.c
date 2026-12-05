@@ -46,8 +46,6 @@ extern unsigned int size_audsrvIrx;
 #include "sound/sound.h"
 #include "save/mc.h"
 #include "static/patch.h"
-#undef timer_gettime
-#define timer_gettime neocd_timer_gettime
 #include "misc/timer.h"
 
 //-- Global Variables --------------------------------------------------------
