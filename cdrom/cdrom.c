@@ -1,40 +1,47 @@
 /*
- *  cdrom.h
- *  Copyright (C) 2001-2003 Foster (Original Code)
- *  Copyright (C) 2004-2005 Olivier "Evilo" Biot (PS2 Port)
+-  cdrom.c
+-  Copyright (C) 2001-2003 Foster (Original Code)
+-  Copyright (C) 2004-2005 Olivier "Evilo" Biot (PS2 Port)
  *
- *  This program is free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License as published by
- *  the Free Software Foundation; either version 2 of the License, or
- *  (at your option) any later version.
+-  This program is free software; you can redistribute it and/or modify
+-  it under the terms of the GNU General Public License as published by
+-  the Free Software Foundation; either version 2 of the License, or
+-  (at your option) any later version.
  *
- *  This program is distributed in the hope that it will be useful,
- *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *  GNU General Public License for more details.
+-  This program is distributed in the hope that it will be useful,
+-  but WITHOUT ANY WARRANTY; without even the implied warranty of
+-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+-  GNU General Public License for more details.
  *
- *  You should have received a copy of the GNU General Public License
- *  along with this program; if not, write to the Free Software
- *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+-  You should have received a copy of the GNU General Public License
+-  along with this program; if not, write to the Free Software
+-  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
 //-- Include files -----------------------------------------------------------
 #include <stdio.h>
-#include <fileio.h>
+#include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
+#include <fcntl.h>
 #include <libcdvd.h>
 #include <sifcmd.h>
 #include <sifrpc.h>
 #include <loadfile.h>
 #include <kernel.h>
 #include <audsrv.h> 
+
+extern int fioOpen(const char *name, int mode);
+extern int fioRead(int fd, void *ptr, int size);
+extern int fioClose(int fd);
+
 #include "cdrom.h"
 #include "neocd.h"
 
 
 /*-- Definitions -----------------------------------------------------------*/
 
-char cdpath[128] __attribute__((aligned(64))) = "cdfs:\\"; 
+char cdpath[128] __attribute__((aligned(64))) = "cdfs:\\NCDZ\\"; 
 char bootpath[128] __attribute__((aligned(64)));
 
 #define BUFFER_SIZE 131072
@@ -59,7 +66,6 @@ int    cdrom_load_spr_file(char *, unsigned int);
 int    cdrom_load_obj_file(char *, unsigned int);
 int    cdrom_load_pcm_file(char *, unsigned int);
 int    cdrom_load_pat_file(char *, unsigned int, unsigned int);
-//void   cdrom_load_files(void);
 int    cdrom_process_ipl(void);
 void   cdrom_shutdown(void);
 void   fix_conv(unsigned char *, unsigned char *, int, unsigned char *);
@@ -120,11 +126,10 @@ int cdrom_init1(void)
     	fioClose(fd);
     	return BOOT_HOST;
     }
-    fioClose(fd);
+    if (fd >= 0) fioClose(fd);
 
     // else
     printf("CD-ROM detect....\n");
-    
     
     // INIT CDFS SYSTEM
     printf("Init CDFS\n");
@@ -166,13 +171,12 @@ int cdrom_init1(void)
               (disk_type == CDVD_TYPE_DETECT_CD));
       }
       
-      // try to open IPL.TXT
+      // try to open IPL.TXT inside NCDZ folder
       while(CDVD_DiskReady(CdBlock)==CdNotReady) ;
-      fd = fioOpen("cdfs:\\IPL.TXT", O_RDONLY);
+      fd = fioOpen("cdfs:\\NCDZ\\IPL.TXT", O_RDONLY);
       if (fd<0)
       {
-      	 fioClose(fd);
-	 printf("No Neogeo CD detected\n");
+	 printf("No Neogeo CD detected in NCDZ\n");
 	 swap_disc++;
       }
       else (neocd_disc=1);
@@ -349,7 +353,7 @@ int    cdrom_load_obj_file(char *FileName, unsigned int Offset)
     do {
         memset(cdrom_buffer, 0, BUFFER_SIZE);
         Readed = fioRead(fd, cdrom_buffer, BUFFER_SIZE);
-        spr_conv(cdrom_buffer, Ptr, Readed, video_spr_usage + (Offset>>7)); // TO BE FIXED
+        spr_conv(cdrom_buffer, Ptr, Readed, video_spr_usage + (Offset>>7));
         Offset += Readed;
         Ptr += Readed;
     } while( Readed == BUFFER_SIZE );
@@ -387,11 +391,8 @@ int    cdrom_load_pcm_file(char *FileName, unsigned int Offset)
 //----------------------------------------------------------------------------
 int    cdrom_load_pat_file(char *FileName, unsigned int Offset, unsigned int Bank)
 {
-
     int 	fd;
     int        	Readed;
-    
-    //short temp_buffer[0x1000];
 
     if (game_boot_mode == BOOT_CD)
     	strcpy(Path, cdpath);
@@ -412,10 +413,6 @@ int    cdrom_load_pat_file(char *FileName, unsigned int Offset, unsigned int Ban
     Readed = fioRead(fd, cdrom_buffer, BUFFER_SIZE);
     swab(cdrom_buffer, cdrom_buffer, Readed);
     
-    /*
-    for (fd =0 ; fd<Readed;fd+=2)
-    	temp_buffer[fd]= cdrom_buffer[fd+1]<<8|cdrom_buffer[fd];
-    */	
     cdrom_apply_patch((short*)cdrom_buffer, Offset, Bank);
 
     fioClose(fd);
@@ -451,10 +448,9 @@ int hextodec(char c) {
 //----------------------------------------------------------------------------
 int    cdrom_process_ipl(void)
 {
-    
     int		fd;
     char	Path[128] __attribute__((aligned(64)));
-    char	iplBuffer[1024] __attribute__((aligned(64))); // should be largely enough
+    char	iplBuffer[1024] __attribute__((aligned(64)));
     char	FileName[16]  __attribute__((aligned(64)));
     int        	FileType;
     int        	Bnk;
@@ -525,43 +521,36 @@ int    cdrom_process_ipl(void)
             switch( FileType ) {
             case PRG_TYPE:
                 if (!cdrom_load_prg_file(FileName, Off)) {
-                    //fioClose(fd);
                     return 0;
                 }
                 break;
             case FIX_TYPE:
                 if (!cdrom_load_fix_file(FileName, (Off>>1))) {
-                    //fioClose(fd);
                     return 0;
                 }
                 break;
             case SPR_TYPE:
                 if (!cdrom_load_spr_file(FileName, (Bnk*0x100000) + Off)) {
-                    //fioClose(fd);
                     return 0;
                 }
                 break;
-            case OBJ_TYPE: // TEST
+            case OBJ_TYPE:
                 if (!cdrom_load_obj_file(FileName, (Bnk*0x100000) + Off)) {
-                    //fioClose(fd);
                     return 0;
                 }
                 break;
             case Z80_TYPE:
                 if (!cdrom_load_z80_file(FileName, (Off>>1))) {
-                    //fioClose(fd);
                     return 0;
                 }
                 break;
             case PAT_TYPE:
                 if (!cdrom_load_pat_file(FileName, Off, Bnk)) {
-                    //fioClose(fd);
                     return 0;
                 }
                 break;
             case PCM_TYPE:
                 if (!cdrom_load_pcm_file(FileName, (Bnk*0x80000) + (Off>>1))) {
-                    //fioClose(fd);
                     return 0;
                 }
                 break;
@@ -587,7 +576,7 @@ int    recon_filetype(char *ext)
     if (strcmp(ext, SPR)==0)
         return SPR_TYPE;
         
-    if (strcmp(ext, OBJ)==0) // TEST
+    if (strcmp(ext, OBJ)==0)
         return OBJ_TYPE;
         
     if (strcmp(ext, Z80)==0)
@@ -619,7 +608,6 @@ unsigned int motorola_peek(unsigned char *address)
 //----------------------------------------------------------------------------
 void    cdrom_load_files(void)
 {
-
     char    Entry[32], FileName[13];
     char    *Ptr, *Ext;
     int     i, j, Bnk, Off, Type, Reliquat;
@@ -630,11 +618,7 @@ void    cdrom_load_files(void)
     if (neocdSettings.soundOn)
         audsrv_set_volume(MIN_VOLUME);
 
-    
-    //cdda_stop();
-    
     cdda_pause();
-    //cdda_current_track = 0;
     
      // Display Loading pict
     display_loadingscreen();
@@ -675,7 +659,7 @@ void    cdrom_load_files(void)
 
         FileName[i-Reliquat] = 0;
 
-        if (Entry[i]==';')    // 01/05/99 MSLUG2 FIX
+        if (Entry[i]==';')
             i += 2;
 
         i++;
@@ -699,7 +683,7 @@ void    cdrom_load_files(void)
 
         if(FileName[j]=='\0')
         {
-            sprintf("Internal Error loading file: %s",FileName);
+            printf("Internal Error loading file: %s\n",FileName);
             exit(1);
         }
 
@@ -736,12 +720,8 @@ void    cdrom_load_files(void)
 
     } while( Entry[i] != 0);
 	
-    // update neocd time
-    //neocd_time=PS2_GetTicks()+REFRESHTIME;
     if (neocdSettings.soundOn)
 	audsrv_set_volume(MAX_VOLUME);
-
-
 }
 
 
@@ -987,34 +967,14 @@ void extract8(char *src, char *dst)
 
 
 //----------------------------------------------------------------------------
-/*
-void obj_conv(unsigned char *src, unsigned char *dst, int len, unsigned char *usage_ptr)
-{
-    register int    i;
-    int offset;
-
-    for(i=0;i<len;i+=4) {
-        if((i&0x7f)<64)
-            offset=(i&0xfff80)+((i&0x7f)<<1)+4;
-        else
-            offset=(i&0xfff80)+((i&0x7f)<<1)-128;
-
-        extract8(src,dst+offset);
-        src+=4;
-    }
-}
-*/
-//----------------------------------------------------------------------------
 void neogeo_upload(void)
 {
-
     int        		Zone;
     int        		Taille;
     int        		Banque;
     int        		Offset = 0;
     unsigned char    	*Source;
     unsigned char    	*Dest;
-    // FILE            *fp;
  
     printf ("upload\n");
     Zone = m68k_read_memory_8(0x10FEDA);
@@ -1053,7 +1013,7 @@ void neogeo_upload(void)
         } while(Taille!=0);
         
         
-        // Mise à jour des valeurs
+        // Mise Ã  jour des valeurs
         Offset = m68k_read_memory_32( 0x10FEF4 );
         Banque = m68k_read_memory_8( 0x10FEDB );
         Taille = m68k_read_memory_8( 0x10FEFC );
@@ -1124,7 +1084,7 @@ void neogeo_upload(void)
         
         swab( Source, Dest, Taille);        
         
-        // Mise à jour des valeurs
+        // Mise Ã  jour des valeurs
         Offset = m68k_read_memory_32( 0x10FEF4 );
         Banque = m68k_read_memory_8( 0x10FEDB );
         Taille = m68k_read_memory_8( 0x10FEFC );
@@ -1141,15 +1101,12 @@ void neogeo_upload(void)
         m68k_write_memory_16( 0x10FEDB, Banque );
 
         break;    
-    
     }
-
 }
 
 //----------------------------------------------------------------------------
 void cdrom_load_title(void)
 {
-    
     char            jue[4] = JUE;
     char            file[12] = TITLE_X_SYS;
     int	            fd;
@@ -1205,7 +1162,6 @@ void cdrom_load_title(void)
     memset(neogeo_fix_memory, 0, 131072);
     memset(video_spr_usage, 0, 32768);
     memset(video_fix_usage, 0, 4096);
-
 }
 
 #define PATCH_Z80(a, b) { \
