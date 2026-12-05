@@ -1,7 +1,7 @@
 EE_BIN = neocd.elf
 
 EE_OBJS = neocd.o pd4990a.o \
-	  cpu_68k/cpu68k.o cpu_68k/mc68000/neocd68k.o \
+	  cpu_68k/cpu68k.o \
 	  cpu_68k/mc68000/m68kcpu.o cpu_68k/mc68000/m68kopac.o \
 	  cpu_68k/mc68000/m68kopdm.o cpu_68k/mc68000/m68kopnz.o cpu_68k/mc68000/m68kops.o \
 	  cpu_z80/z80intrf.o cpu_z80/cz80/cz80.o cpu_z80/mamez80/z80.o \
