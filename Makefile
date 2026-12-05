@@ -38,9 +38,5 @@ static/audsrvIrx.o: $(PS2SDK)/iop/irx/audsrv.irx
 	bin2c $< static/audsrvIrx.c audsrvIrx
 	$(EE_CC) $(EE_CFLAGS) -c static/audsrvIrx.c -o $@
 
-static/cdvdIrx.o: static/cdvd.irx
-	bin2c $< static/cdvdIrx.c cdvdIrx
-	$(EE_CC) $(EE_CFLAGS) -c static/cdvdIrx.c -o $@
-
 include $(PS2SDK)/samples/Makefile.pref
 include $(PS2SDK)/samples/Makefile.eeglobal
