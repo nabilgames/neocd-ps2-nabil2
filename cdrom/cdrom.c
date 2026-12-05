@@ -6,6 +6,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <malloc.h>
 #include <ctype.h>
 #include <string.h>
 #include <fcntl.h>
@@ -20,14 +21,6 @@
 #include "neocd.h"
 
 extern void processEvents(void);
-extern void convert_all_char(char *src, int size, unsigned char *usage_ptr);
-extern unsigned int m68k_read_memory_32(unsigned int address);
-extern unsigned int m68k_read_memory_16(unsigned int address);
-extern unsigned int m68k_read_memory_8(unsigned int address);
-extern void m68k_write_memory_32(unsigned int address, unsigned int value);
-extern void m68k_write_memory_16(unsigned int address, unsigned int value);
-extern void m68k_write_memory_8(unsigned int address, unsigned int value);
-extern unsigned int M68K_GetAReg(int reg);
 extern void cdda_pause(void);
 extern void blitter(void);
 
@@ -167,7 +160,7 @@ int cdrom_load_fix_file(char *FileName, unsigned int Offset)
     if (!data) return 0;
 
     memcpy(neogeo_fix_memory + Offset, data, size);
-    convert_all_char((neogeo_fix_memory + Offset), size, video_fix_usage + (Offset >> 5));
+    convert_all_char((uint8 *)(neogeo_fix_memory + Offset), size, video_fix_usage + (Offset >> 5));
     free(data);
     return 1;
 }
@@ -571,7 +564,7 @@ void neogeo_upload(void)
 
     case 3: // Z80
         Source = neogeo_prg_memory + m68k_read_memory_32(0x10FEF8);
-        Dest = subcpu_memspace + (m68k_read_memory_32(0x10FEF4) >> 1);
+        Dest = (char *)subcpu_memspace + (m68k_read_memory_32(0x10FEF4) >> 1);
         Taille = m68k_read_memory_32(0x10FEFC);
         swab(Source, Dest, Taille);
         m68k_write_memory_32(0x10FEF4, m68k_read_memory_32(0x10FEF4) + (Taille << 1));
