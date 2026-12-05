@@ -42,7 +42,11 @@ static int origin_y = 0;
 
 static void dma_wait(void)
 {
-	while (D2_CHCR & 0x100);
+	u32 timeout = 1000000;
+	while ((D2_CHCR & 0x100) && --timeout);
+	if (timeout == 0) {
+		D2_CHCR = 0;
+	}
 }
 
 static void dma_send_chain(void *addr)
@@ -136,7 +140,6 @@ void gsSetDisplayMode(unsigned int width, unsigned int height,
 {
 	u32 fbw = (width + 63) & ~63;
 	u32 bpp = gsGetBytesPerPixel(psm);
-	/* Alignement sur page VRAM de 8192 octets */
 	u32 fb_bytes = (fbw * height * bpp + 8191) & ~8191;
 	u32 i;
 
@@ -145,7 +148,6 @@ void gsSetDisplayMode(unsigned int width, unsigned int height,
 	disp_xpos = xpos;
 	disp_ypos = ypos;
 	disp_psm = psm;
-	/* Toujours 2 buffers pour garder suffisamment de VRAM pour les textures */
 	disp_num_bufs = (num_bufs >= 2) ? 2 : 1;
 
 	if (TVmode == GS_TV_AUTO) {
@@ -184,7 +186,6 @@ void gsSetDisplayMode(unsigned int width, unsigned int height,
 void gsClearScreen(void)
 {
 	u32 fbw = (disp_width + 63) & ~63;
-	/* Nettoie les 2 framebuffers en noir */
 	pipeSetDrawFrame(fb_base[0], fbw, disp_psm, 0);
 	pipeRectFlat(0, 0, disp_width, disp_height, 0, 0x80000000);
 	if (disp_num_bufs > 1) {
@@ -262,7 +263,6 @@ void gsDrawBufferComplete(void)
 {
 	u32 fbw = (disp_width + 63) & ~63;
 	pipeFlush();
-	/* Bascule immédiate et propre entre les 2 buffers */
 	if (disp_num_bufs > 1) {
 		u32 tmp = cur_disp_buf;
 		cur_disp_buf = cur_draw_buf;
@@ -309,7 +309,6 @@ void pipeTextureUpload(unsigned int TBP, int TBW, int xofs, int yofs, int pxlfmt
 	u64 __attribute__((aligned(64))) chain[6];
 
 	pipeFlush();
-	FlushCache(0);
 
 	pkt[0] = DMA_TAG_CNT(5);
 	pkt[1] = 0;
@@ -332,6 +331,8 @@ void pipeTextureUpload(unsigned int TBP, int TBW, int xofs, int yofs, int pxlfmt
 	chain[3] = 0;
 	chain[4] = DMA_TAG_END(0);
 	chain[5] = 0;
+
+	/* Vider le cache APRÈS avoir rempli pkt et chain */
 	dma_send_chain(chain);
 }
 
