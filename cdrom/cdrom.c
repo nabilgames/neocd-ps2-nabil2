@@ -19,6 +19,18 @@
 #include "cdrom.h"
 #include "neocd.h"
 
+extern void processEvents(void);
+extern void convert_all_char(char *src, int size, unsigned char *usage_ptr);
+extern unsigned int m68k_read_memory_32(unsigned int address);
+extern unsigned int m68k_read_memory_16(unsigned int address);
+extern unsigned int m68k_read_memory_8(unsigned int address);
+extern void m68k_write_memory_32(unsigned int address, unsigned int value);
+extern void m68k_write_memory_16(unsigned int address, unsigned int value);
+extern void m68k_write_memory_8(unsigned int address, unsigned int value);
+extern unsigned int M68K_GetAReg(int reg);
+extern void cdda_pause(void);
+extern void blitter(void);
+
 char cdpath[128] __attribute__((aligned(64))) = "\\NCDZ\\"; 
 char bootpath[128] __attribute__((aligned(64)));
 
@@ -62,6 +74,7 @@ static unsigned char *cd_read_entire_file(const char *filename, u32 *out_size)
 	char search_path[128];
 	u32 sectors;
 	unsigned char *buf;
+	int i;
 
 	mode.trycount = 0;
 	mode.spindlctrl = SCECdSpinNom;
@@ -71,16 +84,16 @@ static unsigned char *cd_read_entire_file(const char *filename, u32 *out_size)
 
 	/* Essayer en majuscules avec ;1 dans \NCDZ\ */
 	snprintf(search_path, sizeof(search_path), "\\NCDZ\\%s;1", filename);
-	for (int i = 0; search_path[i]; i++) search_path[i] = toupper((unsigned char)search_path[i]);
+	for (i = 0; search_path[i]; i++) search_path[i] = toupper((unsigned char)search_path[i]);
 
 	if (sceCdSearchFile(&fp, search_path) != 1) {
 		/* Essayer en minuscules */
 		snprintf(search_path, sizeof(search_path), "\\NCDZ\\%s;1", filename);
-		for (int i = 0; search_path[i]; i++) search_path[i] = tolower((unsigned char)search_path[i]);
+		for (i = 0; search_path[i]; i++) search_path[i] = tolower((unsigned char)search_path[i]);
 		if (sceCdSearchFile(&fp, search_path) != 1) {
 			/* Essayer à la racine */
 			snprintf(search_path, sizeof(search_path), "\\%s;1", filename);
-			for (int i = 0; search_path[i]; i++) search_path[i] = toupper((unsigned char)search_path[i]);
+			for (i = 0; search_path[i]; i++) search_path[i] = toupper((unsigned char)search_path[i]);
 			if (sceCdSearchFile(&fp, search_path) != 1) {
 				printf("CDVD: File not found: %s\n", filename);
 				fflush(stdout);
@@ -110,7 +123,7 @@ int cdrom_init1(void)
     if (sceCdSearchFile(&fp, "\\NCDZ\\IPL.TXT;1") == 1 ||
         sceCdSearchFile(&fp, "\\NCDZ\\ipl.txt;1") == 1 ||
         sceCdSearchFile(&fp, "\\IPL.TXT;1") == 1) {
-        printf("NeogeoCD Disc detected! (IPL.TXT size=%u)\n", fp.size);
+        printf("NeogeoCD Disc detected! (IPL.TXT size=%u)\n", (unsigned int)fp.size);
         fflush(stdout);
         return BOOT_CD;
     }
@@ -484,13 +497,13 @@ void spr_conv(unsigned char *Src1, unsigned char *Ptr, int Taille, unsigned char
 {
 	unsigned char *Src2;
 	unsigned char reference[128];
-	register int i;
+	int i, k;
 
 	memset(reference, 0, 128);
 	Src2 = Src1 + 64;
 
 	for(i=Taille;i>0;i-=128) {
-		for (int k = 0; k < 16; k++) {
+		for (k = 0; k < 16; k++) {
 			extract8((char *)Src2, (char *)Ptr); Src2 += 4; Ptr += 4;
 			extract8((char *)Src1, (char *)Ptr); Src1 += 4; Ptr += 4;
 		}
@@ -503,7 +516,7 @@ void spr_conv(unsigned char *Src1, unsigned char *Ptr, int Taille, unsigned char
 void neogeo_upload(void)
 {
     int Zone, Taille, Banque, Offset = 0;
-    unsigned char *Source, *Dest;
+    char *Source, *Dest;
  
     Zone = m68k_read_memory_8(0x10FEDA);
 
@@ -525,8 +538,8 @@ void neogeo_upload(void)
         Taille = m68k_read_memory_32(0x10FEFC);
         do {
             memset(cdrom_buffer, 0, BUFFER_SIZE);
-            swab((char *)Source, cdrom_buffer, min(BUFFER_SIZE, Taille));
-            spr_conv((unsigned char *)cdrom_buffer, Dest, min(BUFFER_SIZE, Taille), video_spr_usage + (Offset >> 7));
+            swab(Source, cdrom_buffer, min(BUFFER_SIZE, Taille));
+            spr_conv((unsigned char *)cdrom_buffer, (unsigned char *)Dest, min(BUFFER_SIZE, Taille), video_spr_usage + (Offset >> 7));
             Source += min(BUFFER_SIZE, Taille);
             Dest += min(BUFFER_SIZE, Taille);
             Offset += min(BUFFER_SIZE, Taille);
@@ -546,8 +559,8 @@ void neogeo_upload(void)
         Taille = m68k_read_memory_32(0x10FEFC);
         do {
             memset(cdrom_buffer, 0, BUFFER_SIZE);
-            swab((char *)Source, cdrom_buffer, min(BUFFER_SIZE, Taille));
-            fix_conv((unsigned char *)cdrom_buffer, Dest, min(BUFFER_SIZE, Taille), video_fix_usage + (Offset >> 5));
+            swab(Source, cdrom_buffer, min(BUFFER_SIZE, Taille));
+            fix_conv((unsigned char *)cdrom_buffer, (unsigned char *)Dest, min(BUFFER_SIZE, Taille), video_fix_usage + (Offset >> 5));
             Source += min(BUFFER_SIZE, Taille);
             Dest += min(BUFFER_SIZE, Taille);
             Offset += min(BUFFER_SIZE, Taille);
@@ -560,7 +573,7 @@ void neogeo_upload(void)
         Source = neogeo_prg_memory + m68k_read_memory_32(0x10FEF8);
         Dest = subcpu_memspace + (m68k_read_memory_32(0x10FEF4) >> 1);
         Taille = m68k_read_memory_32(0x10FEFC);
-        swab((char *)Source, (char *)Dest, Taille);
+        swab(Source, Dest, Taille);
         m68k_write_memory_32(0x10FEF4, m68k_read_memory_32(0x10FEF4) + (Taille << 1));
         break;
 
@@ -575,7 +588,7 @@ void neogeo_upload(void)
         Offset = (m68k_read_memory_32(0x10FEF4) >> 1) + (Banque << 19);
         Dest = neogeo_pcm_memory + Offset;
         Taille = m68k_read_memory_32(0x10FEFC);
-        swab((char *)Source, (char *)Dest, Taille);
+        swab(Source, Dest, Taille);
         Offset = m68k_read_memory_32(0x10FEF4) + (m68k_read_memory_8(0x10FEFC) << 1);
         Banque = m68k_read_memory_8(0x10FEDB);
         while (Offset > 0x100000) { Banque++; Offset -= 0x100000; }
