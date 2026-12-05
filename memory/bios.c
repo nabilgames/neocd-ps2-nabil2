@@ -33,15 +33,36 @@ extern int fioClose(int fd);
 char	*neogeo_rom_memory __attribute__((aligned(64))) = NULL;
 char	*neogeo_rom_fix_memory __attribute__((aligned(64))) = NULL;
 
+static int try_open_bios(const char *path)
+{
+	int fd = fioOpen(path, O_RDONLY);
+	if (fd >= 0) {
+		printf("BIOS found: %s\n", path);
+		fflush(stdout);
+	}
+	return fd;
+}
+
 // patch the NGCD Bios
 int ngcdPatchBios()
 {
-	// Check BIOS validity
+	unsigned short sig;
+
 	printf("patching BIOS...");
-	
-	if (*((short*)(neogeo_rom_memory+0xA822)) != 0x4BF9)
+	fflush(stdout);
+
+	sig = *((unsigned short*)(neogeo_rom_memory + 0xA822));
+	if (sig == 0xF94B)
 	{
-		printf("Fatal Error: Invalid BIOS file.\n");
+		printf(" (byte-swapped detected, fixing)... ");
+		swab(neogeo_rom_memory, neogeo_rom_memory, 0x80000);
+		sig = *((unsigned short*)(neogeo_rom_memory + 0xA822));
+	}
+
+	if (sig != 0x4BF9)
+	{
+		printf("Fatal Error: Invalid BIOS file (sig=0x%04X).\n", sig);
+		fflush(stdout);
 		display_errorMessage("NEOCD.BIN is not a valid BIOS !");
 		return -1;
 	}
@@ -70,6 +91,7 @@ int ngcdPatchBios()
 	*((short*)(neogeo_rom_memory+0xA5B6)) = 0x4AFC;
 	
 	printf("DONE!\n");
+	fflush(stdout);
 	return 0;
 }
 
@@ -111,12 +133,23 @@ int aesPatchBios()
 // load requested Bios into memory
 int initMachineBios(char *path_prefix, int bios) 
 {
-   int fd, zfd;
+   int fd = -1, zfd = -1;
    char romfile[256] __attribute__((aligned(64)));
    char *fix_rom;
    int fixlen;
-   // flag to know if bios is loaded from a zip file or not
    int zipped_bios = 0;
+   const char *candidates[] = {
+       "cdfs:\\NCDZ\\NEOCD.BIN;1",
+       "cdfs:\\NCDZ\\neocd.bin;1",
+       "cdfs:\\NCDZ\\NEOCD.BIN",
+       "cdfs:\\NCDZ\\neocd.bin",
+       "cdfs:\\NEOCD.BIN;1",
+       "cdfs:\\neocd.bin;1",
+       "cdfs:\\NEOCD.BIN",
+       "cdfs:\\neocd.bin",
+       NULL
+   };
+   int i;
    
    // free mem if was previously allocated
    if (neogeo_rom_memory != NULL)
@@ -142,58 +175,66 @@ int initMachineBios(char *path_prefix, int bios)
    if (neogeo_rom_memory==NULL)
 	return -1;
    
-     
    // Load BIOS
-   printf("Loading BIOS...\n");
+   printf("Loading BIOS from prefix: %s\n", path_prefix);
+   fflush(stdout);
      	
    switch (bios)
    {
 	case NCD_MACHINE :
 
-		// Load NGCD BIOS file
+		// Try zipped BIOS first
    		strcpy (romfile, path_prefix);
-   		strcat (romfile, ZIP_NAME); // "Zipped BIOS"
-   		
+   		strcat (romfile, ZIP_NAME);
    		zfd = zip_open (romfile);
+   		if (zfd < 0)
+   		{
+   		   zfd = zip_open ("cdfs:\\NCDZ\\NEOCD.ZIP;1");
+   		}
+   		if (zfd < 0)
+   		{
+   		   zfd = zip_open ("cdfs:\\NEOCD.ZIP;1");
+   		}
    		
-   		if (zfd<0)
-   		{  
-   		   printf ("%s file not found, loading neocd.bin\n",romfile);
-		   zipped_bios = 0;
-		   // restore direct path to bios
-		   strcpy (romfile, path_prefix);
-   		   strcat (romfile, NCD_BIOS); // "BIOS file"
+   		if (zfd >= 0)
+   		{
+		   zipped_bios = 1;
+		   fd = zopen(NCD_BIOS);
+		   if (fd < 0) fd = zopen("NEOCD.BIN");
 		}
 		else
-		   zipped_bios = 1;
-		
-		if (zipped_bios)
-		   fd = zopen(NCD_BIOS); 
-		else
-		   fd = fioOpen(romfile, O_RDONLY);
+		{
+		   zipped_bios = 0;
+		   strcpy (romfile, path_prefix);
+   		   strcat (romfile, NCD_BIOS);
+   		   fd = try_open_bios(romfile);
+   		   for (i = 0; fd < 0 && candidates[i] != NULL; i++)
+   		   {
+   		      fd = try_open_bios(candidates[i]);
+   		   }
+		}
 		   
-		if (fd<0)
+		if (fd < 0)
    		{  
-		   printf("Fatal Error: Could not load %s\n",romfile);
+		   printf("Fatal Error: Could not load NEOCD.BIN from CD!\n");
+		   fflush(stdout);
 		   display_errorMessage("BIOS file (neocd.bin) not found !");
 		   return -1;
 		}
 		
 		// read bios file
 		if (zipped_bios)
+		{
 		   zread(fd, neogeo_rom_memory, 0x80000);
-		else
-		   fioRead(fd, neogeo_rom_memory, 0x80000);
-		
-		if (zipped_bios)
-		   zclose(fd); 
-		else 
-		   fioClose(fd);
-		
-		// close the zip file
-		if (zipped_bios)
+		   zclose(fd);
 		   zip_close();
-   		
+		}
+		else
+		{
+		   fioRead(fd, neogeo_rom_memory, 0x80000);
+		   fioClose(fd);
+		}
+		
 		// at this point bios is loaded into neogeo_rom_memory		   		
    		fixlen = 0x10000;
    		
