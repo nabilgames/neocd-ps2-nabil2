@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
+#include <libcdvd.h>
 
 extern int fioOpen(const char *name, int mode);
 extern int fioRead(int fd, void *ptr, int size);
@@ -41,6 +42,36 @@ static int try_open_bios(const char *path)
 		fflush(stdout);
 	}
 	return fd;
+}
+
+static int try_read_bios_cdvd(char *dest_buf)
+{
+	sceCdlFILE fp;
+	sceCdRMode mode;
+	const char *cd_paths[] = {
+		"\\NCDZ\\NEOCD.BIN;1",
+		"\\NCDZ\\neocd.bin;1",
+		"\\NEOCD.BIN;1",
+		"\\neocd.bin;1",
+		NULL
+	};
+	int i;
+
+	mode.trycount = 0;
+	mode.spindlctrl = SCECdSpinNom;
+	mode.datapattern = SCECdSecS2048;
+
+	sceCdDiskReady(0);
+	for (i = 0; cd_paths[i] != NULL; i++) {
+		if (sceCdSearchFile(&fp, cd_paths[i]) == 1) {
+			printf("BIOS found via sceCdSearchFile: %s (size=%u)\n", cd_paths[i], fp.size);
+			fflush(stdout);
+			sceCdRead(fp.lsn, (0x80000 + 2047) / 2048, dest_buf, &mode);
+			sceCdSync(0);
+			return 1;
+		}
+	}
+	return 0;
 }
 
 // patch the NGCD Bios
@@ -138,6 +169,7 @@ int initMachineBios(char *path_prefix, int bios)
    char *fix_rom;
    int fixlen;
    int zipped_bios = 0;
+   int loaded_via_cdvd = 0;
    const char *candidates[] = {
        "cdfs:\\NCDZ\\NEOCD.BIN;1",
        "cdfs:\\NCDZ\\neocd.bin;1",
@@ -216,23 +248,33 @@ int initMachineBios(char *path_prefix, int bios)
 		   
 		if (fd < 0)
    		{  
-		   printf("Fatal Error: Could not load NEOCD.BIN from CD!\n");
-		   fflush(stdout);
-		   display_errorMessage("BIOS file (neocd.bin) not found !");
-		   return -1;
+		   if (try_read_bios_cdvd(neogeo_rom_memory))
+		   {
+		      loaded_via_cdvd = 1;
+		   }
+		   else
+		   {
+		      printf("Fatal Error: Could not load NEOCD.BIN from CD!\n");
+		      fflush(stdout);
+		      display_errorMessage("BIOS file (neocd.bin) not found !");
+		      return -1;
+		   }
 		}
 		
 		// read bios file
-		if (zipped_bios)
+		if (!loaded_via_cdvd)
 		{
-		   zread(fd, neogeo_rom_memory, 0x80000);
-		   zclose(fd);
-		   zip_close();
-		}
-		else
-		{
-		   fioRead(fd, neogeo_rom_memory, 0x80000);
-		   fioClose(fd);
+		   if (zipped_bios)
+		   {
+		      zread(fd, neogeo_rom_memory, 0x80000);
+		      zclose(fd);
+		      zip_close();
+		   }
+		   else
+		   {
+		      fioRead(fd, neogeo_rom_memory, 0x80000);
+		      fioClose(fd);
+		   }
 		}
 		
 		// at this point bios is loaded into neogeo_rom_memory		   		
