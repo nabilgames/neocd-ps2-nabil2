@@ -19,7 +19,7 @@
 
 static u64 *gs_pipe_buf = NULL;
 static u64 *gs_pipe_ptr = NULL;
-static u32 gs_pipe_size = 0x40000; /* 256 Ko par défaut */
+static u32 gs_pipe_size = 0x40000;
 
 static u32 disp_width = 320;
 static u32 disp_height = 224;
@@ -55,18 +55,6 @@ static void dma_send_chain(void *addr)
 	dma_wait();
 }
 
-static void gs_write_reg(u8 reg, u64 val)
-{
-	u64 __attribute__((aligned(64))) pkt[6];
-	pkt[0] = DMA_TAG_END(2);
-	pkt[1] = 0;
-	pkt[2] = GIF_SET_TAG(1, 1, 0, 0, 0, 1);
-	pkt[3] = 0x0E; /* A+D */
-	pkt[4] = val;
-	pkt[5] = reg;
-	dma_send_chain(pkt);
-}
-
 static void pipe_push_ad(u8 reg, u64 val)
 {
 	if (!gs_pipe_buf) gsPipeInit(0x40000);
@@ -83,7 +71,7 @@ void gsPipeInit(unsigned int size)
 	if (!gs_pipe_buf) {
 		gs_pipe_buf = (u64 *)memalign(64, gs_pipe_size);
 	}
-	gs_pipe_ptr = gs_pipe_buf + 4; /* Réserve DMAtag + GIFtag */
+	gs_pipe_ptr = gs_pipe_buf + 4;
 }
 
 void pipeInit(unsigned long *dmatadr)
@@ -133,7 +121,7 @@ void pipeReInit(void)
 
 void gsInit(void)
 {
-	GS_CSR = 0x200; /* Reset GS */
+	GS_CSR = 0x200;
 	asm("sync.p");
 	asm("nop");
 	GS_CSR = 0;
@@ -148,7 +136,8 @@ void gsSetDisplayMode(unsigned int width, unsigned int height,
 {
 	u32 fbw = (width + 63) & ~63;
 	u32 bpp = gsGetBytesPerPixel(psm);
-	u32 fb_bytes = fbw * height * bpp;
+	/* Alignement sur page VRAM de 8192 octets */
+	u32 fb_bytes = (fbw * height * bpp + 8191) & ~8191;
 	u32 i;
 
 	disp_width = width;
@@ -156,7 +145,8 @@ void gsSetDisplayMode(unsigned int width, unsigned int height,
 	disp_xpos = xpos;
 	disp_ypos = ypos;
 	disp_psm = psm;
-	disp_num_bufs = (num_bufs > 3) ? 3 : (num_bufs < 1 ? 1 : num_bufs);
+	/* Toujours 2 buffers pour garder suffisamment de VRAM pour les textures */
+	disp_num_bufs = (num_bufs >= 2) ? 2 : 1;
 
 	if (TVmode == GS_TV_AUTO) {
 		TVmode = ((*((char *)0x1FC7FF52)) == 'E') ? GS_TV_PAL : GS_TV_NTSC;
@@ -169,7 +159,7 @@ void gsSetDisplayMode(unsigned int width, unsigned int height,
 	}
 	zbuf_base = disp_num_bufs * fb_bytes;
 	if (zbuffer) {
-		tex_base = zbuf_base + (fbw * height * gsGetBytesPerPixel(zpsm));
+		tex_base = zbuf_base + ((fbw * height * gsGetBytesPerPixel(zpsm) + 8191) & ~8191);
 	} else {
 		tex_base = zbuf_base;
 	}
@@ -177,7 +167,7 @@ void gsSetDisplayMode(unsigned int width, unsigned int height,
 	cur_disp_buf = 0;
 	cur_draw_buf = (disp_num_bufs > 1) ? 1 : 0;
 
-	GS_PMODE = 0x0065; /* Enable Read Circuit 1 */
+	GS_PMODE = 0x0065;
 	GS_SMODE2 = TVinterlace ? 1 : 0;
 	GS_DISPFB1 = GS_SET_DISPFB(fb_base[cur_disp_buf], fbw, psm, 0, 0);
 	GS_DISPLAY1 = GS_SET_DISPLAY(width, height, xpos, ypos);
@@ -193,7 +183,15 @@ void gsSetDisplayMode(unsigned int width, unsigned int height,
 
 void gsClearScreen(void)
 {
+	u32 fbw = (disp_width + 63) & ~63;
+	/* Nettoie les 2 framebuffers en noir */
+	pipeSetDrawFrame(fb_base[0], fbw, disp_psm, 0);
 	pipeRectFlat(0, 0, disp_width, disp_height, 0, 0x80000000);
+	if (disp_num_bufs > 1) {
+		pipeSetDrawFrame(fb_base[1], fbw, disp_psm, 0);
+		pipeRectFlat(0, 0, disp_width, disp_height, 0, 0x80000000);
+	}
+	pipeSetDrawFrame(fb_base[cur_draw_buf], fbw, disp_psm, 0);
 	pipeFlush();
 }
 
@@ -262,24 +260,29 @@ void gsSetNextDrawBuffer(void)
 
 void gsDrawBufferComplete(void)
 {
+	u32 fbw = (disp_width + 63) & ~63;
 	pipeFlush();
-	buf_ready[cur_draw_buf] = 1;
+	/* Bascule immédiate et propre entre les 2 buffers */
+	if (disp_num_bufs > 1) {
+		u32 tmp = cur_disp_buf;
+		cur_disp_buf = cur_draw_buf;
+		cur_draw_buf = tmp;
+		GS_DISPFB1 = GS_SET_DISPFB(fb_base[cur_disp_buf], fbw, disp_psm, 0, 0);
+		pipeSetDrawFrame(fb_base[cur_draw_buf], fbw, disp_psm, 0);
+	}
+	buf_ready[cur_disp_buf] = 1;
 }
 
 void gsDisplayNextFrame(void)
 {
-	u32 fbw = (disp_width + 63) & ~63;
-	u32 next = (cur_disp_buf + 1) % disp_num_bufs;
-	if (buf_ready[next]) {
-		buf_ready[cur_disp_buf] = 0;
-		cur_disp_buf = next;
-		GS_DISPFB1 = GS_SET_DISPFB(fb_base[cur_disp_buf], fbw, disp_psm, 0, 0);
-	}
+	buf_ready[cur_disp_buf] = 0;
 }
 
 unsigned int gsAddVSyncCallback(void (*func_ptr)())
 {
-	return AddIntcHandler(2, (int (*)(int))func_ptr, 0);
+	int id = AddIntcHandler(2, (int (*)(int))func_ptr, 0);
+	EnableIntc(2);
+	return (unsigned int)id;
 }
 
 void gsRemoveVSyncCallback(unsigned int RemoveID)
@@ -303,6 +306,7 @@ void pipeTextureUpload(unsigned int TBP, int TBW, int xofs, int yofs, int pxlfmt
 	u32 bytes = (u32)(wpxls * hpxls) * bpp;
 	u32 qwc = (bytes + 15) / 16;
 	u64 __attribute__((aligned(64))) pkt[14];
+	u64 __attribute__((aligned(64))) chain[6];
 
 	pipeFlush();
 	FlushCache(0);
@@ -319,11 +323,9 @@ void pipeTextureUpload(unsigned int TBP, int TBW, int xofs, int yofs, int pxlfmt
 	pkt[9] = GS_REG_TRXREG;
 	pkt[10] = GS_SET_TRXDIR(0);
 	pkt[11] = GS_REG_TRXDIR;
-	pkt[12] = GIF_SET_TAG(qwc, 1, 0, 0, 2, 0); /* IMAGE mode */
+	pkt[12] = GIF_SET_TAG(qwc, 1, 0, 0, 2, 0);
 	pkt[13] = 0;
 
-	/* Envoi entête + données image */
-	u64 __attribute__((aligned(64))) chain[6];
 	chain[0] = DMA_TAG_REF(6, &pkt[0]);
 	chain[1] = 0;
 	chain[2] = DMA_TAG_REF(qwc, tex);
