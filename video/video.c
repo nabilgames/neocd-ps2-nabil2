@@ -2,23 +2,7 @@
 -  video.c - Video Hardware Emulation
 -  Copyright (C) 2003 Foster (Original Code)
 -  Copyright (C) 2004-2005 Olivier "Evilo" Biot (PS2 Port)
- *
--  This program is free software; you can redistribute it and/or modify
--  it under the terms of the GNU General Public License as published by
--  the Free Software Foundation; either version 2 of the License, or
--  (at your option) any later version.
- *
--  This program is distributed in the hope that it will be useful,
--  but WITHOUT ANY WARRANTY; without even the implied warranty of
--  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
--  GNU General Public License for more details.
- *
--  You should have received a copy of the GNU General Public License
--  along with this program; if not, write to the Free Software
--  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-
-//-- Include Files -----------------------------------------------------------
 
 #include <stdio.h>
 #include <math.h>
@@ -29,10 +13,8 @@
 #include "../input/input.h"
 #include "../misc/misc.h"
 #include "../misc/timer.h"
-
 #include "../gs/clut.h"
 
-//-- Global Variables --------------------------------------------------------
 char *video_vidram;
 unsigned short	*video_paletteram_ng __attribute__((aligned(64)));
 unsigned short	video_palette_bank0_ng[4096] __attribute__((aligned(64)));
@@ -46,7 +28,6 @@ short		video_modulo;
 unsigned short	video_pointer;
 
 unsigned short 	*video_line_ptr[224] __attribute__((aligned(64)));
-
 unsigned char	*video_fix_usage;
 unsigned char	*rom_fix_usage;
 
@@ -63,12 +44,9 @@ static const u64 CLEAR_TEXTURE_RGBA = GS_SET_RGBA(0, 0, 0, 0x80);
 static uint16 	video_buffer[ BUF_WIDTH * BUF_HEIDTH ] __attribute__((aligned(64))) __attribute__ ((section (".bss")));
 static uint32 	video_frame_buffer[ BUF_WIDTH * BUF_HEIDTH ] __attribute__((aligned(64)))  __attribute__ ((section (".bss")));
 
-// pointer to the frame buffer
 uint32 		*video_frame_buffer_ptr;
-
 char 		display_fps[12]  __attribute__((aligned(64))); 
 extern int 	fps; 
-
 extern volatile int frame_counter;
 extern unsigned vsync_freq; 
 
@@ -80,18 +58,17 @@ unsigned int	neogeo_frame_counter_speed = 4;
 
 int		frameskip=0,xoffs,yoffs,offs;
 
-//----------------------------------------------------------------------------
 int	video_init(void)
 {
-	int		y,i;
+	int y, i;
 
+	printf("[1] video_precalc_lut...\n"); fflush(stdout);
 	video_precalc_lut();
 
 	video_vidram = malloc(131072);
-
-	if (video_vidram==NULL) {
+	if (video_vidram == NULL) {
 		printf("VIDEO: Could not allocate vidram (128k)\n");
-		return	0;
+		return 0;
 	}
 
 	memset((void*)video_palette_bank0_ng, 0, sizeof(video_palette_bank0_ng));
@@ -104,36 +81,31 @@ int	video_init(void)
 	video_modulo = 1;
 	video_pointer = 0;
 
-        for(i=0;i<32768;i++)
-            video_spr_usage[i]=1;
+	for(i = 0; i < 32768; i++)
+		video_spr_usage[i] = 1;
 
-	for(y=0;y<BUF_HEIDTH;y++) {
+	for(y = 0; y < BUF_HEIDTH; y++) {
 		video_line_ptr[y] = video_buffer + y * BUF_WIDTH;
 	}
 	
-	// zero-fill both buffers
 	memset((void*)video_buffer, 0, sizeof(video_buffer)); 
 	memset((void*)video_frame_buffer, 0, sizeof(video_frame_buffer)); 
-	
-	// assign public pointer
 	video_frame_buffer_ptr = video_frame_buffer;
 
-	// put in scratchpad
-	dda_y_skip = (unsigned char *) sprAlloc(32); 
-	
-	full_y_skip = (unsigned char *) sprAlloc(32); 
-	full_y_skip[0]=	0;
-	for(i=1;i<17;i++)
-            full_y_skip[i]= 1 ;
+	/* Allocation en RAM standard alignée 64 octets (évite les crashs Scratchpad) */
+	dda_y_skip = (unsigned char *)memalign(64, 32);
+	full_y_skip = (unsigned char *)memalign(64, 32);
+	full_y_skip[0] = 0;
+	for(i = 1; i < 17; i++)
+		full_y_skip[i] = 1;
 		
-	video_fix_usage = (unsigned char*) sprAlloc(4096); 
-	for(i=0;i<4096;i++)
-            video_fix_usage[i]=0;
+	video_fix_usage = (unsigned char*)memalign(64, 4096);
+	memset(video_fix_usage, 0, 4096);
         
-        rom_fix_usage = (unsigned char*) sprAlloc(4096); 
-	for(i=0;i<4096;i++)
-            rom_fix_usage[i]=0;
+	rom_fix_usage = (unsigned char*)memalign(64, 4096);
+	memset(rom_fix_usage, 0, 4096);
 	
+	printf("[2] calling video_set_mode...\n"); fflush(stdout);
 	return video_set_mode();
 }
 
@@ -159,37 +131,33 @@ void setVideoModeConfig(int mode)
 		machine_def.z80_cycles_slice = machine_def.z80_cycles / 256;
 		vsync_freq = GETTIME_FREQ_PAL; 
 	} 
-	else // NTSC
+	else
 	{
 		machine_def.dispx = neocdSettings.dispXNTSC;
 		machine_def.dispy = neocdSettings.dispYNTSC;
 		machine_def.vdph = 224;
 		machine_def.vidsys = NTSC_MODE;
-        	neocdSettings.region = REGION_USA;
-        	machine_def.fps_rate = FPS_NTSC;
-        	machine_def.snd_sample = 200;
-        	machine_def.m68k_cycles = 12000000 / 60;
-        	machine_def.z80_cycles = 4000000 / 60;
+		neocdSettings.region = REGION_USA;
+		machine_def.fps_rate = FPS_NTSC;
+		machine_def.snd_sample = 200;
+		machine_def.m68k_cycles = 12000000 / 60;
+		machine_def.z80_cycles = 4000000 / 60;
 		machine_def.z80_cycles_slice = machine_def.z80_cycles / 256;
 		vsync_freq = GETTIME_FREQ_NTSC; 
 	}	
 } 
 
-//----------------------------------------------------------------------------
 int video_set_mode()
 {
+	printf("[3] gsInit...\n"); fflush(stdout);
 	gsInit();
 
-	if(gs_is_pal()) // PAL
-	{
+	if(gs_is_pal())
 		setVideoModeConfig(PAL_MODE);
-	} 
-	else // NTSC
-	{
+	else
 		setVideoModeConfig(NTSC_MODE);
-	}
 	
-	// set video mode (2 buffers)
+	printf("[4] gsSetDisplayMode...\n"); fflush(stdout);
 	gsSetDisplayMode(320, machine_def.vdph, 
 			 machine_def.dispx, machine_def.dispy, 
 			 GS_PSMCT32, 2, GS_TV_AUTO, GS_TV_NONINTERLACE,
@@ -200,10 +168,14 @@ int video_set_mode()
 	machine_def.y1_offset = ((machine_def.vdph-dph)>>1);
 	machine_def.y2_offset = (machine_def.vdph-((machine_def.vdph-dph)>>1));
 
+	printf("[5] gsClearScreen...\n"); fflush(stdout);
 	gsClearScreen();
+
+	printf("[6] display_loadingscreen...\n"); fflush(stdout);
 	display_loadingscreen();
    	
-   	return machine_def.vidsys;
+	printf("[7] video_set_mode done!\n"); fflush(stdout);
+	return machine_def.vidsys;
 }
 
 void incframeskip(void)
@@ -212,7 +184,6 @@ void incframeskip(void)
     frameskip=frameskip%12;
 }
 
-//----------------------------------------------------------------------------
 void video_precalc_lut(void)
 {
 	int	ndx, rr, rg, rb;
@@ -232,7 +203,6 @@ void video_precalc_lut(void)
 	}
 }
 
-// called by the vsync interrupt
 void system_graphics_blit(void)
 {
    if (gsIsDisplayBufferAvailable())
@@ -242,8 +212,6 @@ void system_graphics_blit(void)
    }
 }
 
-/*------------------------------------------------------------*/
-/* blit image to screen */
 void blitter(void)
 {
 	uint16 *src_blit  = (uint16 *) (video_buffer);
@@ -259,28 +227,22 @@ void blitter(void)
 	frame_counter++;
 }
  
-/*-- UI functions -------------------------------------------------*/
-// display a 512x256x32 image buffer using GfxPipe
 void inline displayGPFrameBuffer(uint32 *buffer)
 {	
-	// clear the screen
 	pipeSetZTestEnable(GS_DISABLE);
 	pipeRectFlat(0,0,320,machine_def.vdph,0,CLEAR_TEXTURE_RGBA);
 	pipeSetZTestEnable(GS_ENABLE);
 	
-	// Upload into the beginning of texture mem (with texture-buffer width set to 512)
 	pipeTextureUpload(
 		gsGetTextureBufferBase(), 512,
 		0, 0, (int)GS_PSMCT32, (const unsigned char*)&buffer[0],
 		BUF_WIDTH, BUF_HEIDTH);
 
-	// Set-up the Texture
 	pipeTextureSet(
 		gsGetTextureBufferBase(), 512,
 		GS_TEX_SIZE_512, GS_TEX_SIZE_256,GS_PSMCT32, 
 		0, 0, 0, 0); 
 		
-	// Draw a solid, textured rectangle
 	pipeRectTexture(
 		0, machine_def.y1_offset,
 		0, 0,
@@ -298,27 +260,21 @@ void inline displayGPFrameBuffer(uint32 *buffer)
 	}
 #endif		 
 
-	// Flush the pipe, to draw the prims
 	pipeFlush(); 
 }
 
-//------------------------------------------------------------------
-// display a 256x256x32 fixed image buffer using GfxPipe
 void inline displayGPImageBuffer(uint32 *buffer)
 {
-	// Upload into the beginning of texture mem (with texture-buffer width set to 256)
 	pipeTextureUpload(
 		gsGetTextureBufferBase(), 256,
 		0, 0, (int)GS_PSMCT32, (const unsigned char*)&buffer[0],
 		256, 256);
 	
-	// Set-up the Texture
 	pipeTextureSet(
 		gsGetTextureBufferBase(), 256,
 		GS_TEX_SIZE_256, GS_TEX_SIZE_256,GS_PSMCT32, 
 		0, 0, 0, 0); 
 
-	// Draw a solid, textured rectangle
 	pipeRectTexture(
 		32, 0,
 		0, 0,
@@ -328,6 +284,5 @@ void inline displayGPImageBuffer(uint32 *buffer)
 		GS_SET_RGBA(0x80, 0x80, 0x80, 0x80)
 		); 
 		
-	// Flush the pipe, to draw the prims
 	pipeFlush(); 
 }
