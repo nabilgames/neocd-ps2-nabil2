@@ -186,7 +186,8 @@ int	main(int argc, char* argv[])
   	fflush(stdout);
   	 	
   	// init CDROM
-  	CDVD_Init();  
+  	sceCdInit(SCECdINIT);
+  	sceCdMmode(SCECdCD);
   	printf("CDVD init done\n");
   	fflush(stdout);
 
@@ -240,7 +241,7 @@ int	main(int argc, char* argv[])
 	input_init();
 
 	// stop the cd spinning
-	CDVD_Stop();
+	sceCdStop();
 
 	// Auto-boot directly without splash/insert screen
 	display_loadingscreen();
