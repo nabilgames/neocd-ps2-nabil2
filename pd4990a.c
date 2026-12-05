@@ -1,21 +1,21 @@
 /*
- *  pd4990a.c - Emulation for the NEC PD4990A.
- *  Copyright (C) 2001-2003 Foster (Original Code)
- *  Copyright (C) 2004-2005 Olivier "Evilo" Biot (PS2 Port)
+-  pd4990a.c - Emulation for the NEC PD4990A.
+-  Copyright (C) 2001-2003 Foster (Original Code)
+-  Copyright (C) 2004-2005 Olivier "Evilo" Biot (PS2 Port)
  *
- *  This program is free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License as published by
- *  the Free Software Foundation; either version 2 of the License, or
- *  (at your option) any later version.
+-  This program is free software; you can redistribute it and/or modify
+-  it under the terms of the GNU General Public License as published by
+-  the Free Software Foundation; either version 2 of the License, or
+-  (at your option) any later version.
  *
- *  This program is distributed in the hope that it will be useful,
- *  but WITHOUT ANY WARRANTY; without even the implied warranty of
- *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *  GNU General Public License for more details.
+-  This program is distributed in the hope that it will be useful,
+-  but WITHOUT ANY WARRANTY; without even the implied warranty of
+-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+-  GNU General Public License for more details.
  *
- *  You should have received a copy of the GNU General Public License
- *  along with this program; if not, write to the Free Software
- *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+-  You should have received a copy of the GNU General Public License
+-  along with this program; if not, write to the Free Software
+-  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  *
  *
  *----------------------------------------------------------------------------
@@ -23,26 +23,26 @@
  *	The PD4990A is a serial I/O Calendar & Clock IC used in the
  *		NEO GEO and probably a couple of other machines.
  *
- * Completed by ElSemi.
+- Completed by ElSemi.
  *
- * I haven't found any schematics for this device
- * so I had to make some assumptions about how it works.
+- I haven't found any schematics for this device
+- so I had to make some assumptions about how it works.
  *
- * The three input bits seem to be used for a serial protocol
+- The three input bits seem to be used for a serial protocol
  *
  *	bit 0 - data
  *	bit 1 - clock
  *	bit 2 - command end (?)
  *
- * the commands I've found so far are:
+- the commands I've found so far are:
  *
- * 0x0 - ?? sent after 2
- * 0x1 - Reset the (probable) shift register used for output
- * 0x2 - Store the contents of the shift reg to the current date
- * 0x3 - Load Shift register with current date
+- 0x0 - ?? sent after 2
+- 0x1 - Reset the (probable) shift register used for output
+- 0x2 - Store the contents of the shift reg to the current date
+- 0x3 - Load Shift register with current date
  *
- * 0x7 - Switch test bit every frame
- * 0x8 - Switch test bit every half-second
+- 0x7 - Switch test bit every frame
+- 0x8 - Switch test bit every half-second
  *
  *
  *
@@ -58,7 +58,7 @@
 
 /* Set the data in the chip to Monday 09/09/73 00:00:00 	*/
 /* If you ever read this Leejanne, you know what I mean :-) */
-static struct pd4990a_s pd4990a =
+struct pd4990a_s pd4990a =
 {
 	0x00,	/* seconds BCD */
 	0x00,	/* minutes BCD */
@@ -93,7 +93,7 @@ void pd4990a_init()
    
     printf("Init PD4990A chip\n");
     // At this point CD device is already initialized
-    if ((cdReadClock(cdclock)==1) & (cdclock->status==0))
+    if ((cdReadClock(cdclock)==1) & (cdclock->stat==0))
     {
     	pd4990a.seconds = cdclock->second;
     	pd4990a.minutes = cdclock->minute;
@@ -103,6 +103,7 @@ void pd4990a_init()
     	pd4990a.year = cdclock->year;
     	pd4990a.weekday = 1; // this value is not retrieved
     	printf("PS2 Clock : %d/%d/%d %d:%d:%d\n",btoi(pd4990a.days),btoi(pd4990a.month),btoi(pd4990a.year),btoi(pd4990a.hours),btoi(pd4990a.minutes),btoi(pd4990a.seconds));
+    	free (cdclock);
     	return;
     } 
     printf("cdReadClock failed\n");
@@ -366,4 +367,3 @@ void pd4990a_control_16_w (int offset, int data)
 {
 	pd4990a_serial_control(data&0x7);
 }
-
