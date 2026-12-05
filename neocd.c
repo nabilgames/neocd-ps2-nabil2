@@ -131,9 +131,9 @@ int	main(int argc, char* argv[])
 	fflush(stdout);
 	
 	// detect host : strip elf from path
-	if (argc == 0)  // argc == 0 usually means naplink..
+	if (argc == 0)
     	{
-	        strcpy (path_prefix,"host:");
+	        strcpy (path_prefix,"cdfs:\\NCDZ\\");
     	}
 	else if (argc>=1)
 	{
@@ -160,14 +160,14 @@ int	main(int argc, char* argv[])
   	{
         	printf("Booting from cd\n");
         	boot_mode = BOOT_CD;
-        	// Point directly to cdfs:\NCDZ\ to match ISO folder layout
         	strcpy (path_prefix,"cdfs:\\NCDZ\\");
         } else if(!strncmp(path_prefix, "mc", strlen("mc"))) {
         	printf("Booting from mc\n");
         	boot_mode = BOOT_MC;
     	} else if(!strncmp(path_prefix, "host", strlen("host"))) {
-	        printf("Booting from host\n");
-	        boot_mode = BOOT_HO;
+	        printf("Booting from host -> fallback to cdfs:\\NCDZ\\\n");
+	        boot_mode = BOOT_CD;
+	        strcpy (path_prefix,"cdfs:\\NCDZ\\");
 	}  else if(!strncmp(path_prefix, "hdd", strlen("hdd"))) {
 	        printf("Booting from hdd\n");
 	        boot_mode = BOOT_HD;
@@ -185,10 +185,12 @@ int	main(int argc, char* argv[])
   	printf("modules loaded\n");
   	fflush(stdout);
   	 	
-  	// init CDROM
+  	// init CDROM & CDFS filesystem BEFORE loading BIOS
   	sceCdInit(SCECdINIT);
   	sceCdMmode(SCECdCDDA);
-  	printf("CDVD init done\n");
+  	CDVD_Init();
+  	CDVD_DiskReady(CdBlock);
+  	printf("CDVD & CDFS init done\n");
   	fflush(stdout);
 
   	// init MC
@@ -222,7 +224,7 @@ int	main(int argc, char* argv[])
 		return -1;
     	}
 	
-	// load BIOS
+	// load BIOS (now cdfs: is mounted!)
 	if (initMachineBios(path_prefix, machine_def.machine_type)==-1)
 	{
 		printf("failed !\n");
@@ -307,7 +309,7 @@ void	neogeo_hreset(void)
    	M68K_SetMSP(0x10F300);
    	M68K_SetUSP(0x10F300);
     
-	m68k_write_memory_32(0x10F6EE, m68k_read_memory_32(0x68L)); // $68 *must* be copied at 10F6EE
+	m68k_write_memory_32(0x10F6EE, m68k_read_memory_32(0x68L));
 	if (m68k_read_memory_8(0x107)&0x7E)
 	{
 		if (m68k_read_memory_16(0x13A))
@@ -439,7 +441,6 @@ void	neogeo_run(void)
 		 if(mycounter>=vsync_freq)
 		 {
 		    fps=frame_counter;
-		    // estimated framerate with frameskip
 		    if (neocdSettings.frameskip)
 		    	fps<<=1;
 		    if (fps>machine_def.fps_rate)
@@ -451,14 +452,13 @@ void	neogeo_run(void)
 		 
 		if (neocdSettings.soundOn || neocdSettings.CDDAOn)
 		{
-		    // One-vbl timeslice
 		    #ifdef CPUZ80_CZ80_CORE
 		    _z80raise(0);
 		    #endif
 		    
-		    for( i=256; i--; ) // nb interlace
+		    for( i=256; i--; )
 		    {
-			      _z80exec(machine_def.z80_cycles_slice); //z80_cycles
+			      _z80exec(machine_def.z80_cycles_slice);
 			      my_timer();   
 		    }
 		}
@@ -484,7 +484,6 @@ void	neogeo_run(void)
 		   memcard_write--;
 		   if(memcard_write==0)
 		   {
-		     // write memory card here
 		     printf("writing to memory card\n");
 		     mc_writeSave();
 		   }
@@ -496,7 +495,6 @@ void	neogeo_run(void)
 		
 		if (++frameskip_counter > neocdSettings.frameskip) 
    		{
-			// Call display routine
 			video_draw_screen1();
 			frameskip_counter = 0;
     		}  
@@ -504,8 +502,7 @@ void	neogeo_run(void)
 		// Update paddles
 		processEvents();
 					
-		// Check if there are 
-		// pending commands for CDDA
+		// Check if there are pending commands for CDDA
 		if (neocdSettings.CDDAOn)
 		{
 		   neogeo_cdda_check();
@@ -514,14 +511,12 @@ void	neogeo_run(void)
 
 	} // end loop
 
-	// Stop CDDA
 	cdda_stop();
 		
 	return;
 }
 
 //----------------------------------------------------------------------------
-// This is a really dirty hack to make SAMURAI SPIRITS RPG work
 void inline neogeo_prio_switch(void)
 {
    return;
@@ -545,7 +540,7 @@ void neogeo_cdda_check(void)
 	int		offset;
 	
 	offset = m68k_read_memory_32(0x10F6EA);
-	if (offset < 0xE00000)	// Invalid addr
+	if (offset < 0xE00000)
 		return;
 
 	offset -= 0xE00000;
