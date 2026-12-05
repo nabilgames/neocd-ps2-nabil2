@@ -1,649 +1,664 @@
 /*
--  cdrom.c
+-  neocd.c - Main file
 -  Copyright (C) 2001-2003 Foster (Original Code)
 -  Copyright (C) 2004-2005 Olivier "Evilo" Biot (PS2 Port)
+ *
+-  This program is free software; you can redistribute it and/or modify
+-  it under the terms of the GNU General Public License as published by
+-  the Free Software Foundation; either version 2 of the License, or
+-  (at your option) any later version.
+ *
+-  This program is distributed in the hope that it will be useful,
+-  but WITHOUT ANY WARRANTY; without even the implied warranty of
+-  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+-  GNU General Public License for more details.
+ *
+-  You should have received a copy of the GNU General Public License
+-  along with this program; if not, write to the Free Software
+-  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
+//-- Include Files -----------------------------------------------------------
+
+#include <tamtypes.h>
+#include <kernel.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <malloc.h>
 #include <ctype.h>
 #include <string.h>
-#include <fcntl.h>
-#include <libcdvd.h>
 #include <sifcmd.h>
 #include <sifrpc.h>
 #include <loadfile.h>
-#include <kernel.h>
-#include <audsrv.h> 
+#include <malloc.h>
+#include <iopcontrol.h>
+#include <iopheap.h>
+#include <libcdvd.h>
+#include <libmc.h>
+#include <sbv_patches.h>
 
-#include "cdrom.h"
+extern unsigned char freesdIrx[];
+extern unsigned int size_freesdIrx;
+extern unsigned char audsrvIrx[];
+extern unsigned int size_audsrvIrx;
+
 #include "neocd.h"
+#include "video/video.h"
+#include "sound/sound.h"
+#include "save/mc.h"
+#include "static/patch.h"
+#include "misc/timer.h"
 
-extern void processEvents(void);
-extern void cdda_pause(void);
-extern void blitter(void);
+//-- Global Variables --------------------------------------------------------
 
-char cdpath[128] __attribute__((aligned(64))) = "\\NCDZ\\"; 
-char bootpath[128] __attribute__((aligned(64)));
+int		neogeo_ipl_done = 0;
+unsigned char	config_game_name[128]  __attribute__((aligned(64)));
+char 		path_prefix[256]  __attribute__((aligned(64))) = "cdfs:\\NCDZ\\"; 
 
-#define BUFFER_SIZE 131072
-#define PRG_TYPE    0
-#define FIX_TYPE    1
-#define SPR_TYPE    2
-#define Z80_TYPE    3
-#define PAT_TYPE    4
-#define PCM_TYPE    5
-#define OBJ_TYPE    6 
-#define min(a, b) ((a) < (b)) ? (a) : (b)
+int 		boot_mode = BOOT_UNKNOW; // by defaut
+int 		game_boot_mode = BOOT_HOST; // by defaut
 
-int    cdrom_init1(void);
-int    cdrom_load_prg_file(char *, unsigned int);
-int    cdrom_load_z80_file(char *, unsigned int);
-int    cdrom_load_fix_file(char *, unsigned int);
-int    cdrom_load_spr_file(char *, unsigned int);
-int    cdrom_load_obj_file(char *, unsigned int);
-int    cdrom_load_pcm_file(char *, unsigned int);
-int    cdrom_load_pat_file(char *, unsigned int, unsigned int);
-int    cdrom_process_ipl(void);
-void   cdrom_shutdown(void);
-void   fix_conv(unsigned char *, unsigned char *, int, unsigned char *);
-void   spr_conv(unsigned char *, unsigned char *, int, unsigned char *);
-void   neogeo_upload(void);
-void   cdrom_load_title(void);
-void   cdrom_apply_patch(short *source, int offset, int bank);
+static int frameskip_counter = 0;
 
-static char    cdrom_buffer[BUFFER_SIZE] __attribute__((aligned(64)));
-static int     recon_filetype(char *);
+volatile int frame_counter = 0;
 
-int spr_length;
-int img_display = 1;
+int fps; 
+extern unsigned vsync_freq; 
+   
+static unsigned lastime, mytime =0, elapsed, mycounter; 
 
-/* Helper : lit un fichier complet depuis l'ISO dans un buffer alloué */
-static unsigned char *cd_read_entire_file(const char *filename, u32 *out_size)
+// default emulator settings
+struct_neocdSettings neocdSettings  = 
 {
-	sceCdlFILE fp;
-	sceCdRMode mode;
-	char search_path[128];
-	u32 sectors;
-	unsigned char *buf;
-	int i;
+		(VERSION2_MAJOR * 10 + VERSION2_MINOR),
+		REGION_USA,	// Current region = USA
+		0,		// Filter: Nearest
+		1,		// SOUND: ON
+#ifdef BETA
+		1, 		// SHOW_FPS: ON
+#else
+		0, 		// SHOW_FPS: OFF
+#endif
+		0,		// frameskip
+		1,		// CDDA: ON
+		1,		// SAVE: ON
+		83, 40,		// PAL x/y offset
+		83, 25,		// NTSC x/y offset
+		0,		// FULLSCREEN
+		0,0,0		// RFU
+}; 
 
-	mode.trycount = 0;
-	mode.spindlctrl = SCECdSpinNom;
-	mode.datapattern = SCECdSecS2048;
+// default runtime machine settings
+// won't be saved into the mc
+struct_machine machine_def = { 0,  0,   0,    0,
+			       0,  0,   0,    0,
+			       0,  0,   0,
+			       NCD_MACHINE  // default machine type
+			     }; // initialized later
 
-	sceCdDiskReady(0);
 
-	/* Essayer en majuscules avec ;1 dans \NCDZ\ */
-	snprintf(search_path, sizeof(search_path), "\\NCDZ\\%s;1", filename);
-	for (i = 0; search_path[i]; i++) search_path[i] = toupper((unsigned char)search_path[i]);
+//-- 68K Core related stuff --------------------------------------------------
+int	mame_debug = 0;
+int	previouspc = 0;
 
-	if (sceCdSearchFile(&fp, search_path) != 1) {
-		/* Essayer en minuscules */
-		snprintf(search_path, sizeof(search_path), "\\NCDZ\\%s;1", filename);
-		for (i = 0; search_path[i]; i++) search_path[i] = tolower((unsigned char)search_path[i]);
-		if (sceCdSearchFile(&fp, search_path) != 1) {
-			/* Essayer à la racine */
-			snprintf(search_path, sizeof(search_path), "\\%s;1", filename);
-			for (i = 0; search_path[i]; i++) search_path[i] = toupper((unsigned char)search_path[i]);
-			if (sceCdSearchFile(&fp, search_path) != 1) {
-				printf("CDVD: File not found: %s\n", filename);
-				fflush(stdout);
-				return NULL;
-			}
-		}
-	}
 
-	sectors = (fp.size + 2047) / 2048;
-	buf = (unsigned char *)memalign(64, sectors * 2048);
-	if (!buf) return NULL;
+//-- Function Prototypes -----------------------------------------------------
+void	neogeo_init(void);
+void	neogeo_reset(void);
+void	neogeo_hreset(void);
+void	MC68000_Cause_Interrupt(int);
+void	neogeo_exception(void);
+void	neogeo_run(void);
+void	draw_main(void);
+void	neogeo_quit(void);
+void	not_implemented(void);
+void	neogeo_machine_settings(void);
+void	neogeo_debug_mode(void);
+void	neogeo_cdda_check(void);
+void	neogeo_cdda_control(void);
+void	neogeo_do_cdda( int command, int trck_number_bcd);
+void	neogeo_read_gamename(void);
 
-	sceCdRead(fp.lsn, sectors, buf, &mode);
-	sceCdSync(0);
-
-	if (out_size) *out_size = fp.size;
-	return buf;
-}
-
-int cdrom_init1(void)
-{    
-    sceCdlFILE fp;
-    printf("CD-ROM detect via sceCdSearchFile...\n");
-    fflush(stdout);
-
-    sceCdDiskReady(0);
-    if (sceCdSearchFile(&fp, "\\NCDZ\\IPL.TXT;1") == 1 ||
-        sceCdSearchFile(&fp, "\\NCDZ\\ipl.txt;1") == 1 ||
-        sceCdSearchFile(&fp, "\\IPL.TXT;1") == 1) {
-        printf("NeogeoCD Disc detected! (IPL.TXT size=%u)\n", (unsigned int)fp.size);
-        fflush(stdout);
-        return BOOT_CD;
-    }
-
-    printf("Warning: IPL.TXT not found on CD!\n");
-    fflush(stdout);
-    return BOOT_CD;
-}
-
-void cdrom_shutdown(void)
+//----------------------------------------------------------------------------
+int	main(int argc, char* argv[])
 {
-}
-
-int cdrom_load_prg_file(char *FileName, unsigned int Offset)
-{
-    u32 size = 0;
-    unsigned char *data = cd_read_entire_file(FileName, &size);
-    if (!data) return 0;
-
-    swab((char *)data, neogeo_prg_memory + Offset, size);
-    free(data);
-    return 1;
-}
-
-int cdrom_load_z80_file(char *FileName, unsigned int Offset)
-{
-    u32 size = 0;
-    unsigned char *data = cd_read_entire_file(FileName, &size);
-    if (!data) return 0;
-
-    if (size > Z80_MEMSIZE) size = Z80_MEMSIZE;
-    memcpy(&subcpu_memspace[Offset], data, size);
-    free(data);
-    return 1;
-}
-
-int cdrom_load_fix_file(char *FileName, unsigned int Offset)
-{
-    u32 size = 0;
-    unsigned char *data = cd_read_entire_file(FileName, &size);
-    if (!data) return 0;
-
-    memcpy(neogeo_fix_memory + Offset, data, size);
-    convert_all_char((uint8 *)(neogeo_fix_memory + Offset), size, video_fix_usage + (Offset >> 5));
-    free(data);
-    return 1;
-}
-
-int cdrom_load_spr_file(char *FileName, unsigned int Offset)
-{
-    u32 size = 0;
-    unsigned char *data = cd_read_entire_file(FileName, &size);
-    if (!data) return 0;
-
-    spr_conv(data, (unsigned char *)(neogeo_spr_memory + Offset), size, video_spr_usage + (Offset >> 7));
-    free(data);
-    return 1;
-}
-
-int cdrom_load_obj_file(char *FileName, unsigned int Offset)
-{
-    return cdrom_load_spr_file(FileName, Offset);
-}
-
-int cdrom_load_pcm_file(char *FileName, unsigned int Offset)
-{
-    u32 size = 0;
-    unsigned char *data = cd_read_entire_file(FileName, &size);
-    if (!data) return 0;
-
-    if (size > 0x400000) size = 0x400000;
-    memcpy(neogeo_pcm_memory + Offset, data, size);
-    free(data);
-    return 1;
-}
-
-int cdrom_load_pat_file(char *FileName, unsigned int Offset, unsigned int Bank)
-{
-    u32 size = 0;
-    unsigned char *data = cd_read_entire_file(FileName, &size);
-    if (!data) return 0;
-
-    swab((char *)data, (char *)data, size);
-    cdrom_apply_patch((short *)data, Offset, Bank);
-    free(data);
-    return 1;
-}
-
-int hextodec(char c) {
-	switch (tolower((unsigned char)c)) {
-	case '0': return 0;
-	case '1': return 1;
-	case '2': return 2;
-	case '3': return 3;
-	case '4': return 4;
-	case '5': return 5;
-	case '6': return 6;
-	case '7': return 7;
-	case '8': return 8;
-	case '9': return 9;
-	case 'a': return 10;
-	case 'b': return 11;
-	case 'c': return 12;
-	case 'd': return 13;
-	case 'e': return 14;
-	case 'f': return 15;
-	default:  return 0;
-	}
-}
-
-int cdrom_process_ipl(void)
-{
-    u32 ipl_size = 0;
-    unsigned char *iplBuffer;
-    char FileName[32];
-    int FileType, Bnk, Off, i, j;
-
-    printf("opening IPL.TXT...\n");
-    fflush(stdout);
-
-    iplBuffer = cd_read_entire_file("IPL.TXT", &ipl_size);
-    if (!iplBuffer) {
-        printf("Could not open IPL.TXT!\n");
-        fflush(stdout);
-        return 0;
-    }
-
-    i = 0;
-    while (i < (int)(ipl_size - 2))
-    {
-        Bnk = 0;
-        Off = 0;
-        j = 0;
-
-        processEvents();
-
-        while ((i < (int)ipl_size) && (iplBuffer[i] != ',') && (iplBuffer[i] != 0) && (iplBuffer[i] != 0x0D) && (iplBuffer[i] != 0x0A))
-            FileName[j++] = CHANGECASE(iplBuffer[i++]);
-        FileName[j] = 0;
-
-        if (j > 4 && iplBuffer[i] == ',')
-        {
-            FileType = recon_filetype(&FileName[j - 3]);
-            i++;
-            while ((i < (int)ipl_size) && (iplBuffer[i] != ','))
-            {
-                Bnk *= 10;
-                Bnk += iplBuffer[i] - '0';
-                i++;
-            }
-            i++;
-            while ((i < (int)ipl_size) && (iplBuffer[i] != 0x0D) && (iplBuffer[i] != 0x0A) && (iplBuffer[i] != 0))
-            {
-                Off *= 16;
-                Off += hextodec(iplBuffer[i++]);
-            }
-            Bnk &= 3;
-
-            printf("Loading File: %s %02x %08x\n", FileName, Bnk, Off);
-            fflush(stdout);
-
-            switch (FileType) {
-            case PRG_TYPE:
-                if (!cdrom_load_prg_file(FileName, Off)) { free(iplBuffer); return 0; }
-                break;
-            case FIX_TYPE:
-                if (!cdrom_load_fix_file(FileName, (Off >> 1))) { free(iplBuffer); return 0; }
-                break;
-            case SPR_TYPE:
-                if (!cdrom_load_spr_file(FileName, (Bnk * 0x100000) + Off)) { free(iplBuffer); return 0; }
-                break;
-            case OBJ_TYPE:
-                if (!cdrom_load_obj_file(FileName, (Bnk * 0x100000) + Off)) { free(iplBuffer); return 0; }
-                break;
-            case Z80_TYPE:
-                if (!cdrom_load_z80_file(FileName, (Off >> 1))) { free(iplBuffer); return 0; }
-                break;
-            case PAT_TYPE:
-                if (!cdrom_load_pat_file(FileName, Off, Bnk)) { free(iplBuffer); return 0; }
-                break;
-            case PCM_TYPE:
-                if (!cdrom_load_pcm_file(FileName, (Bnk * 0x80000) + (Off >> 1))) { free(iplBuffer); return 0; }
-                break;
-            }
-        }
-        while ((i < (int)ipl_size) && (iplBuffer[i] == 0x0D || iplBuffer[i] == 0x0A || iplBuffer[i] == 0))
-            i++;
-    }
-
-    free(iplBuffer);
-    printf("LOADING COMPLETE...\n");
-    fflush(stdout);
-    return 1;
-}
-
-int recon_filetype(char *ext)
-{    
-    if (strcmp(ext, PRG) == 0) return PRG_TYPE;
-    if (strcmp(ext, FIX) == 0) return FIX_TYPE;
-    if (strcmp(ext, SPR) == 0) return SPR_TYPE;
-    if (strcmp(ext, OBJ) == 0) return OBJ_TYPE;
-    if (strcmp(ext, Z80) == 0) return Z80_TYPE;
-    if (strcmp(ext, PAT) == 0) return PAT_TYPE;
-    if (strcmp(ext, PCM) == 0) return PCM_TYPE;
-    return -1;
-}
-
-unsigned int motorola_peek(unsigned char *address) 
-{
-    unsigned int a, b, c, d;
-	a = address[0] << 24;
-	b = address[1] << 16;
-	c = address[2] << 8;
-	d = address[3] << 0;
-	return (a | b | c | d);
-}
-
-void cdrom_load_files(void)
-{
-    char Entry[32], FileName[13];
-    char *Ptr, *Ext;
-    int i, j, Bnk, Off, Type, Reliquat;
-    
-    if (m68k_read_memory_8(M68K_GetAReg(0)) == 0)
-        return;
-
-    if (neocdSettings.soundOn)
-        audsrv_set_volume(MIN_VOLUME);
-
-    cdda_pause();
-    display_loadingscreen();
-    sceCdDiskReady(0);
-
-    m68k_write_memory_32(0x10F68C, 0x00000000);
-    m68k_write_memory_8(0x10F6C3, 0x00);
-    m68k_write_memory_8(0x10F6D9, 0x01);
-    m68k_write_memory_8(0x10F6DB, 0x01);
-    m68k_write_memory_32(0x10F742, 0x00000000);
-    m68k_write_memory_32(0x10F746, 0x00000000);
-    m68k_write_memory_8(0x10FDC2, 0x01);
-    m68k_write_memory_8(0x10FDDC, 0x00);
-    m68k_write_memory_8(0x10FDDD, 0x00);
-    m68k_write_memory_8(0x10FE85, 0x01);
-    m68k_write_memory_8(0x10FE88, 0x00);
-    m68k_write_memory_8(0x10FEC4, 0x01);
-
-    Ptr = neogeo_prg_memory + M68K_GetAReg(0);
-
-    do {
-        Reliquat = ((int)Ptr) & 1;
-        if (Reliquat) Ptr--;
-
-        swab(Ptr, Entry, 32);
-        i = Reliquat;
-
-        while ((Entry[i] != 0) && (Entry[i] != ';')) {
-            FileName[i - Reliquat] = CHANGECASE(Entry[i]);
-            i++;
-        }
-        FileName[i - Reliquat] = 0;
-
-        if (Entry[i] == ';') i += 2;
-        i++;
-        Bnk = Entry[i++] & 3;
-        if (i & 1) i++;
-
-        Off = motorola_peek((unsigned char *)&Entry[i]);
-        i += 4;
-        Ptr += i;
-
-        printf("Loading File: %s %02x %08x\n", FileName, Bnk, Off);
-        fflush(stdout);
-
-        j = 0;
-        while (FileName[j] != '.' && FileName[j] != '\0') j++;
-        if (FileName[j] == '\0') break;
-        j++;
-        Ext = &FileName[j];
-        Type = recon_filetype(Ext);
-
-        switch (Type) {
-        case PRG_TYPE: cdrom_load_prg_file(FileName, Off); break;
-        case FIX_TYPE: cdrom_load_fix_file(FileName, Off >> 1); break;
-        case SPR_TYPE: cdrom_load_spr_file(FileName, (Bnk * 0x100000) + Off); break;
-        case OBJ_TYPE: cdrom_load_obj_file(FileName, (Bnk * 0x100000) + Off); break;
-        case Z80_TYPE: cdrom_load_z80_file(FileName, Off >> 1); break;
-        case PAT_TYPE: cdrom_load_pat_file(FileName, Off, Bnk); break;
-        case PCM_TYPE: cdrom_load_pcm_file(FileName, (Bnk * 0x80000) + (Off >> 1)); break;
-        }
-        processEvents();
-    } while (Entry[i] != 0);
+	int	result;
 	
-    if (neocdSettings.soundOn)
-        audsrv_set_volume(MAX_VOLUME);
+	// Displays version number, date and time
+	printf(VERSION1);
+	printf("%d.%d\n",VERSION2_MAJOR,VERSION2_MINOR);
+	printf(VERSION3);
+	printf(AUTHOR);
+	fflush(stdout);
+	
+	// detect host : strip elf from path
+	if (argc == 0)
+    	{
+	        strcpy (path_prefix,"cdfs:\\NCDZ\\");
+    	}
+	else if (argc>=1)
+	{
+	    char *p;
+	    if ((p = strrchr(argv[0], '/'))!=NULL) {
+	      snprintf(path_prefix, sizeof(path_prefix), "%s", argv[0]);
+	      p = strrchr(path_prefix, '/');
+	      if (p!=NULL)
+	        p[1]='\0';
+	    } else if ((p = strrchr(argv[0], '\\'))!=NULL) {
+	      snprintf(path_prefix, sizeof(path_prefix), "%s", argv[0]);
+	      p = strrchr(path_prefix, '\\');
+	      if (p!=NULL)
+	        p[1]='\0';
+	    } else if ((p = strchr(argv[0], ':'))!=NULL) {
+	      snprintf(path_prefix, sizeof(path_prefix), "%s", argv[0]);
+	      p = strchr(path_prefix, ':');
+	      if (p!=NULL)
+	        p[1]='\0';
+	    }
+	}
+	
+  	if (!strncmp(path_prefix, "cdrom", strlen("cdrom"))) 
+  	{
+        	printf("Booting from cd\n");
+        	boot_mode = BOOT_CD;
+        	strcpy (path_prefix,"cdfs:\\NCDZ\\");
+        } else if(!strncmp(path_prefix, "mc", strlen("mc"))) {
+        	printf("Booting from mc\n");
+        	boot_mode = BOOT_MC;
+    	} else if(!strncmp(path_prefix, "host", strlen("host"))) {
+	        printf("Booting from host -> fallback to cdfs:\\NCDZ\\\n");
+	        boot_mode = BOOT_CD;
+	        strcpy (path_prefix,"cdfs:\\NCDZ\\");
+	}  else if(!strncmp(path_prefix, "hdd", strlen("hdd"))) {
+	        printf("Booting from hdd\n");
+	        boot_mode = BOOT_HD;
+	}  else if(!strncmp(path_prefix, "pfs", strlen("pfs"))) {
+	        printf("Booting from hdd\n");
+	        boot_mode = BOOT_HD;
+    	}	
+
+	SifInitRpc(0);
+	printf("rpc init\n");
+	fflush(stdout);
+  	
+  	// load modules
+  	loadModules();  	
+  	printf("modules loaded\n");
+  	fflush(stdout);
+  	 	
+  	// init CDROM hardware (no legacy CDVD_Init RPC needed)
+  	sceCdInit(SCECdINIT);
+  	sceCdMmode(SCECdCDDA);
+  	sceCdDiskReady(0);
+  	printf("CDVD init done\n");
+  	fflush(stdout);
+
+  	// init MC
+  	mcInit(MC_TYPE_MC);
+  	printf("MC init done\n");
+  	fflush(stdout);
+  	  		
+	// Video init
+	printf("\n");
+	printf("Initializing video.... ");
+	fflush(stdout);
+	result = video_init();
+	if (result==-1) 
+	{
+		printf("failed !\n");
+		return 0;
+	}
+	// display the loading screen
+	display_loadingscreen();
+	
+	if (result==PAL_MODE)
+	   printf("PAL MODE SET\n");
+	if (result==NTSC_MODE)
+	   printf("NTSC MODE SET\n");
+	fflush(stdout);
+	
+	// Initialize Memory Mapping
+	if (initialize_memmap(machine_def.machine_type)==-1)
+	{
+		printf("failed !\n");
+		return -1;
+    	}
+	
+	// load BIOS via sceCdSearchFile / sceCdRead
+	if (initMachineBios(path_prefix, machine_def.machine_type)==-1)
+	{
+		printf("failed !\n");
+		return -1;
+    	}
+    	
+	// Init save
+	printf("checking save on MC0...\n");
+	mc_initSave();
+	
+	printf("checking neocd settings...\n");
+	mc_readSettings();
+
+	// Initialise input
+	printf("Initialize input...\n");
+	input_init();
+
+	// Auto-boot directly without splash/insert screen
+	display_loadingscreen();
+	
+	// Initialize CD-ROM
+	printf("Initialize cdrom...\n");
+	game_boot_mode = cdrom_init1();
+	
+	// Sound init
+	init_audio();
+	
+	// Cdda init
+	cdda_init();
+		
+	// timer init
+	timer_init();
+
+	// Initialize everything
+	neogeo_init();
+	pd4990a_init();
+	neogeo_run();
+
+	return 0;
 }
 
-void fix_conv(unsigned char *Src, unsigned char *Ptr, int Taille, unsigned char *usage_ptr)
+//----------------------------------------------------------------------------
+void	neogeo_init(void)
 {
-	int i;
-	unsigned char usage;
-	for(i=Taille;i>0;i-=32) {
-		usage = 0;
-		*Ptr++ = *(Src+16); usage |= *(Src+16);
-		*Ptr++ = *(Src+24); usage |= *(Src+24);
-		*Ptr++ = *(Src);    usage |= *(Src);
-		*Ptr++ = *(Src+8);  usage |= *(Src+8);
-		Src++;
-		*Ptr++ = *(Src+16); usage |= *(Src+16);
-		*Ptr++ = *(Src+24); usage |= *(Src+24);
-		*Ptr++ = *(Src);    usage |= *(Src);
-		*Ptr++ = *(Src+8);  usage |= *(Src+8);
-		Src++;
-		*Ptr++ = *(Src+16); usage |= *(Src+16);
-		*Ptr++ = *(Src+24); usage |= *(Src+24);
-		*Ptr++ = *(Src);    usage |= *(Src);
-		*Ptr++ = *(Src+8);  usage |= *(Src+8);
-		Src++;
-		*Ptr++ = *(Src+16); usage |= *(Src+16);
-		*Ptr++ = *(Src+24); usage |= *(Src+24);
-		*Ptr++ = *(Src);    usage |= *(Src);
-		*Ptr++ = *(Src+8);  usage |= *(Src+8);
-		Src++;
-		*Ptr++ = *(Src+16); usage |= *(Src+16);
-		*Ptr++ = *(Src+24); usage |= *(Src+24);
-		*Ptr++ = *(Src);    usage |= *(Src);
-		*Ptr++ = *(Src+8);  usage |= *(Src+8);
-		Src++;
-		*Ptr++ = *(Src+16); usage |= *(Src+16);
-		*Ptr++ = *(Src+24); usage |= *(Src+24);
-		*Ptr++ = *(Src);    usage |= *(Src);
-		*Ptr++ = *(Src+8);  usage |= *(Src+8);
-		Src++;
-		*Ptr++ = *(Src+16); usage |= *(Src+16);
-		*Ptr++ = *(Src+24); usage |= *(Src+24);
-		*Ptr++ = *(Src);    usage |= *(Src);
-		*Ptr++ = *(Src+8);  usage |= *(Src+8);
-		Src++;
-		*Ptr++ = *(Src+16); usage |= *(Src+16);
-		*Ptr++ = *(Src+24); usage |= *(Src+24);
-		*Ptr++ = *(Src);    usage |= *(Src);
-		*Ptr++ = *(Src+8);  usage |= *(Src+8);
-		Src+=25;
-		*usage_ptr++ = usage;
-	}	
+ 	printf("Reset M68K...\n");
+	M68K_Init();
 }
 
-#define COPY_BIT(a, b) { \
-    a <<= 1; \
-    a |= (b & 0x01); \
-    b >>= 1; }
-
-void extract8(char *src, char *dst) 
-{ 
-   int i;
-   unsigned char bh = *src++;
-   unsigned char bl = *src++;
-   unsigned char ch = *src++;
-   unsigned char cl = *src; 
-   unsigned char al, ah; 
-
-   for(i = 0; i < 4; i++)
-   { 
-      al = ah = 0; 
-      COPY_BIT(al, ch) COPY_BIT(al, cl) COPY_BIT(al, bh) COPY_BIT(al, bl) 
-      COPY_BIT(ah, ch) COPY_BIT(ah, cl) COPY_BIT(ah, bh) COPY_BIT(ah, bl) 
-      *dst++ = ((ah << 4) | al);
-   } 
-}
-
-void spr_conv(unsigned char *Src1, unsigned char *Ptr, int Taille, unsigned char *usage_ptr)
+//----------------------------------------------------------------------------
+void	neogeo_hreset(void)
 {
-	unsigned char *Src2;
-	unsigned char reference[128];
-	int i, k;
-
-	memset(reference, 0, 128);
-	Src2 = Src1 + 64;
-
-	for(i=Taille;i>0;i-=128) {
-		for (k = 0; k < 16; k++) {
-			extract8((char *)Src2, (char *)Ptr); Src2 += 4; Ptr += 4;
-			extract8((char *)Src1, (char *)Ptr); Src1 += 4; Ptr += 4;
+	printf("\nNEOGEO Hard Reset...\n");
+	
+	if (machine_def.machine_type == NCD_MACHINE)
+	{
+		// read game name
+		neogeo_read_gamename();
+		printf ("Game Name : %s\n",config_game_name);
+	
+		// Special patch for Samurai Spirits RPG
+		if (strcmp((char *)config_game_name, "TEST PROGRAM USA") == 0)
+		{
+	  		strcpy((char *)config_game_name, "SAMURAI SPIRITS RPG");
+			printf ("Patching SAMURAI SPIRITS RPG....");
+			memcpy(neogeo_prg_memory + 0x132000, patch, PATCH_LEN); 
+			swab(neogeo_prg_memory + 0x132000, neogeo_prg_memory + 0x132000, PATCH_LEN);
+			printf ("DONE \n");
 		}
-		Src1 += 64;
-		Src2 += 64;
-		*usage_ptr++ = (memcmp(reference, Ptr - 128, 128) == 0) ? 0 : 1;
+	}
+	
+	// First time init
+	printf("m68K reset...\n");
+	
+   	M68K_Reset();
+   	
+   	M68K_SetPC(0xc0a822);
+   	M68K_SetSR(0x2700);
+   	M68K_SetAReg(7, 0x10F300);
+   	M68K_SetMSP(0x10F300);
+   	M68K_SetUSP(0x10F300);
+    
+	m68k_write_memory_32(0x10F6EE, m68k_read_memory_32(0x68L));
+	if (m68k_read_memory_8(0x107)&0x7E)
+	{
+		if (m68k_read_memory_16(0x13A))
+		{
+			m68k_write_memory_32(0x10F6EA, (m68k_read_memory_16(0x13A)<<1) + 0xE00000);
+		}
+		else
+		{
+			m68k_write_memory_32(0x10F6EA, 0);
+			m68k_write_memory_8(0x00013B, 0x01);
+		}
+	}
+	else m68k_write_memory_32(0x10F6EA, 0xE1FDF0);
+
+	if (machine_def.machine_type == NCD_MACHINE)	
+	{
+     	    	// write region
+	     	m68k_write_memory_8(0x10FD83,neocdSettings.region);
+	     
+	     	// reset CDDA Tracks
+	     	cdda_get_disk_info();	     
+	}	
+	else // AES & MVS
+	{
+		// write region
+	     	*((short*)(neogeo_rom_memory+(0x0400))) = neocdSettings.region;
+	}	
+	
+	printf("init z80...\n");
+	_z80_init();
+	printf("all done...\n");
+}	
+
+//----------------------------------------------------------------------------
+void neogeo_reset(void)
+{
+	printf("NEOGEO Soft Reset...\n");
+	
+	M68K_Reset();
+	
+	M68K_SetPC(0x122);
+	M68K_SetSR(0x2700);
+	M68K_SetAReg(7, 0x10F300);
+	M68K_SetMSP(0x10F300);
+	M68K_SetUSP(0x10F300);
+
+	m68k_write_memory_8(0x10FD80, 0x82);
+	m68k_write_memory_8(0x10FDAF, 0x01);
+	m68k_write_memory_8(0x10FEE1, 0x0A);
+	m68k_write_memory_8(0x10F675, 0x01);
+	m68k_write_memory_8(0x10FEBF, 0x00);
+	m68k_write_memory_32(0x10FDB6, 0);
+	m68k_write_memory_32(0x10FDBA, 0);
+	
+	// MACHINE SPECIFIC settings
+	if (machine_def.machine_type == NCD_MACHINE)	
+	{
+		// Set System Region
+ 	   	m68k_write_memory_8(0x10FD83,neocdSettings.region);
+	}   
+	else // AES & MVS
+	{
+		// Set System Region
+	   	*((short*)(neogeo_rom_memory+(0x0400))) = neocdSettings.region;
+	}
+
+	printf("init z80...\n");
+	_z80_init();
+	printf("done...\n");
+}
+
+//----------------------------------------------------------------------------
+void	neogeo_exception(void)
+{
+	printf("NEOGEO: Exception Trapped at %08x !\n", previouspc);
+	exit(0);
+}	
+
+//----------------------------------------------------------------------------
+void MC68000_Cause_Interrupt(int level)
+{
+	if (level >= 1 && level <= 7)
+	  M68K_SetIRQ(level);
+}
+
+//----------------------------------------------------------------------------
+void	neogeo_exit(void)
+{
+	printf("NEOGEO: Exit requested by software...\n");
+	exit(0);
+}
+
+//----------------------------------------------------------------------------
+void	neogeo_run(void)
+{
+    	u16	i;
+
+	printf("START EMULATION...\n");
+	fflush(stdout);
+	
+	// If IPL.TXT not loaded, load it !
+	if (!neogeo_ipl_done)
+	{
+		// Process IPL.TXT
+		if (!cdrom_process_ipl())
+		{
+			printf("Error: Error while processing IPL.TXT.\n");
+			return;
+		}
+		
+		// copy game vectors
+		memcpy(neogeo_game_vectors, neogeo_prg_memory, 0x80 );
+		// Reset everything
+		neogeo_ipl_done = 1;
+		neogeo_hreset();
+	}
+
+	// Main loop
+	my_timer();
+
+	for(;;)
+	{
+		// Time management
+		 lastime = mytime;
+		 mytime  = timer_gettime();  
+		 elapsed = mytime-lastime;
+		 if (elapsed>0xffff)
+		   elapsed = elapsed-0xffff0000; 
+		 mycounter += elapsed;
+		 if(mycounter>=vsync_freq)
+		 {
+		    fps=frame_counter;
+		    if (neocdSettings.frameskip)
+		    	fps<<=1;
+		    if (fps>machine_def.fps_rate)
+		      fps = machine_def.fps_rate;
+		      
+		    frame_counter=0;
+		    mycounter=0;   
+		 }       
+		 
+		if (neocdSettings.soundOn || neocdSettings.CDDAOn)
+		{
+		    #ifdef CPUZ80_CZ80_CORE
+		    _z80raise(0);
+		    #endif
+		    
+		    for( i=256; i--; )
+		    {
+			      _z80exec(machine_def.z80_cycles_slice);
+			      my_timer();   
+		    }
+		}
+
+		// One-vbl timeslice
+		M68K_Exec(machine_def.m68k_cycles);
+      		// raise irq
+		M68K_SetIRQ(2);
+		
+		// update pd4990a
+		pd4990a_addretrace();
+		
+		// check the watchdog
+		if (watchdog_counter > 0) {
+		    if (--watchdog_counter == 0) {
+			printf("reset caused by the watchdog\n");
+			neogeo_reset();
+		    }
+		}
+		
+		// check for memcard writes
+		if (memcard_write > 0) {
+		   memcard_write--;
+		   if(memcard_write==0)
+		   {
+		     printf("writing to memory card\n");
+		     mc_writeSave();
+		   }
+		}
+
+		// update audio buffer
+		if (neocdSettings.soundOn)
+		  play_audio();
+		
+		if (++frameskip_counter > neocdSettings.frameskip) 
+   		{
+			video_draw_screen1();
+			frameskip_counter = 0;
+    		}  
+
+		// Update paddles
+		processEvents();
+					
+		// Check if there are pending commands for CDDA
+		if (neocdSettings.CDDAOn)
+		{
+		   neogeo_cdda_check();
+		   cdda_loop_check();
+		}
+
+	} // end loop
+
+	cdda_stop();
+		
+	return;
+}
+
+//----------------------------------------------------------------------------
+void inline neogeo_prio_switch(void)
+{
+   return;
+}
+
+//----------------------------------------------------------------------------
+void not_implemented(void)
+{
+		printf("Error: This function isn't implemented.\n");
+}
+
+//----------------------------------------------------------------------------
+void neogeo_quit(void)
+{
+		exit(0);
+}
+
+//----------------------------------------------------------------------------
+void neogeo_cdda_check(void)
+{
+	int		offset;
+	
+	offset = m68k_read_memory_32(0x10F6EA);
+	if (offset < 0xE00000)
+		return;
+
+	offset -= 0xE00000;
+	offset >>= 1;
+
+	neogeo_do_cdda(subcpu_memspace[offset&0xFFFF], subcpu_memspace[(offset+1)&0xFFFF]);
+}
+
+//----------------------------------------------------------------------------
+void inline neogeo_cdda_control(void)
+{
+    neogeo_do_cdda( (M68K_GetDReg(0)>>8)&0xFF,
+                     M68K_GetDReg(0)&0xFF );
+}
+
+//----------------------------------------------------------------------------
+void  neogeo_do_cdda( int command, int track_number_bcd)
+{
+	int		track_number;
+	int		offset;
+
+	if ((command == 0)&&(track_number_bcd == 0))
+		return;
+
+	m68k_write_memory_8(0x10F64B, track_number_bcd);
+	m68k_write_memory_8(0x10F6F8, track_number_bcd);
+	m68k_write_memory_8(0x10F6F7, command);
+	m68k_write_memory_8(0x10F6F6, command);
+
+	offset = m68k_read_memory_32(0x10F6EA);
+
+	if (offset)
+	{
+		offset -= 0xE00000;
+		offset >>= 1;
+
+		m68k_write_memory_8(0x10F678, 1);
+
+		subcpu_memspace[offset&0xFFFF] = 0;
+		subcpu_memspace[(offset+1)&0xFFFF] = 0;
+	}
+	
+	if (neocdSettings.CDDAOn)
+	{
+#ifdef BETA
+	   printf ("CDDA command : %d\n", command);
+#endif
+	   switch( command )
+	   {
+		case	0:
+		case	1:
+		case	5:
+		case	4:
+		case	3:
+		case	7:
+			track_number = ((track_number_bcd>>4)*10) + (track_number_bcd&0x0F);
+#ifdef BETA			
+			printf ("track_number : %d\n",track_number);
+#endif
+			if (track_number == 0)
+			{
+				cdda_resume();
+			}
+			else if ((track_number>1)&&(track_number<99))
+			{
+				cdda_play(track_number);
+				cdda_set_autoloop (!(command&1));
+			}
+			break;
+		case	6:
+		case	2:
+			cdda_pause();
+			break;
+		default : break;
+	    }
+        }
+}
+
+//----------------------------------------------------------------------------
+void neogeo_read_gamename(void)
+{
+	unsigned char	*Ptr;
+	int		temp;
+
+	Ptr = (unsigned char *)(neogeo_prg_memory + m68k_read_memory_32(0x11A));
+	swab(Ptr, config_game_name, 80);
+	for(temp=0;temp<80;temp++) {
+		if ((!isprint(config_game_name[temp]))||(config_game_name[temp]==0xFF)||
+		((config_game_name[temp]==0x20)&&(config_game_name[temp+1]==0x20)))
+		{
+			config_game_name[temp]=0;
+			break;
+		}
 	}
 }
 
-void neogeo_upload(void)
+/*
+- loadModules()
+ */
+void loadModules(void)
 {
-    int Zone, Taille, Banque, Offset = 0;
-    char *Source, *Dest;
- 
-    Zone = m68k_read_memory_8(0x10FEDA);
-
-    switch (Zone & 0x0F)
-    {
-    case 0: // PRG
-        Source = neogeo_prg_memory + m68k_read_memory_32(0x10FEF8);
-        Dest = neogeo_prg_memory + m68k_read_memory_32(0x10FEF4);
-        Taille = m68k_read_memory_32(0x10FEFC);
-        memcpy(Dest, Source, Taille);
-        m68k_write_memory_32(0x10FEF4, m68k_read_memory_32(0x10FEF4) + Taille);
-        break;
-
-    case 2: // SPR
-        Banque = m68k_read_memory_8(0x10FEDB);
-        Source = neogeo_prg_memory + m68k_read_memory_32(0x10FEF8);
-        Offset = m68k_read_memory_32(0x10FEF4) + (Banque << 20);
-        Dest = neogeo_spr_memory + Offset;
-        Taille = m68k_read_memory_32(0x10FEFC);
-        do {
-            memset(cdrom_buffer, 0, BUFFER_SIZE);
-            swab(Source, cdrom_buffer, min(BUFFER_SIZE, Taille));
-            spr_conv((unsigned char *)cdrom_buffer, (unsigned char *)Dest, min(BUFFER_SIZE, Taille), video_spr_usage + (Offset >> 7));
-            Source += min(BUFFER_SIZE, Taille);
-            Dest += min(BUFFER_SIZE, Taille);
-            Offset += min(BUFFER_SIZE, Taille);
-            Taille -= min(BUFFER_SIZE, Taille);
-        } while (Taille != 0);
-        Offset = m68k_read_memory_32(0x10FEF4) + m68k_read_memory_8(0x10FEFC);
-        Banque = m68k_read_memory_8(0x10FEDB);
-        while (Offset > 0x100000) { Banque++; Offset -= 0x100000; }
-        m68k_write_memory_32(0x10FEF4, Offset);
-        m68k_write_memory_16(0x10FEDB, Banque);
-        break;
-
-    case 1: // FIX
-        Source = neogeo_prg_memory + m68k_read_memory_32(0x10FEF8);
-        Offset = m68k_read_memory_32(0x10FEF4) >> 1;
-        Dest = neogeo_fix_memory + Offset;
-        Taille = m68k_read_memory_32(0x10FEFC);
-        do {
-            memset(cdrom_buffer, 0, BUFFER_SIZE);
-            swab(Source, cdrom_buffer, min(BUFFER_SIZE, Taille));
-            fix_conv((unsigned char *)cdrom_buffer, (unsigned char *)Dest, min(BUFFER_SIZE, Taille), video_fix_usage + (Offset >> 5));
-            Source += min(BUFFER_SIZE, Taille);
-            Dest += min(BUFFER_SIZE, Taille);
-            Offset += min(BUFFER_SIZE, Taille);
-            Taille -= min(BUFFER_SIZE, Taille);
-        } while (Taille != 0);
-        m68k_write_memory_32(0x10FEF4, m68k_read_memory_32(0x10FEF4) + (m68k_read_memory_8(0x10FEFC) << 1));
-        break;
-
-    case 3: // Z80
-        Source = neogeo_prg_memory + m68k_read_memory_32(0x10FEF8);
-        Dest = (char *)subcpu_memspace + (m68k_read_memory_32(0x10FEF4) >> 1);
-        Taille = m68k_read_memory_32(0x10FEFC);
-        swab(Source, Dest, Taille);
-        m68k_write_memory_32(0x10FEF4, m68k_read_memory_32(0x10FEF4) + (Taille << 1));
-        break;
-
-    case 5: // Z80 patch
-        Source = neogeo_prg_memory + m68k_read_memory_32(0x10FEF8);
-        cdrom_apply_patch((short *)Source, m68k_read_memory_32(0x10FEF4), m68k_read_memory_8(0x10FEDB));
-        break;
+    int ret;
+        
+    sbv_patch_enable_lmb();
+    sbv_patch_disable_prefix_check();
+        
+    SifLoadModule("rom0:SIO2MAN", 0, NULL);
+    SifLoadModule("rom0:PADMAN", 0, NULL);
+    SifLoadModule("rom0:MCMAN", 0, NULL);  	
+    SifLoadModule("rom0:MCSERV", 0, NULL); 
     
-    case 4: // PCM
-        Banque = m68k_read_memory_8(0x10FEDB);
-        Source = neogeo_prg_memory + m68k_read_memory_32(0x10FEF8);
-        Offset = (m68k_read_memory_32(0x10FEF4) >> 1) + (Banque << 19);
-        Dest = neogeo_pcm_memory + Offset;
-        Taille = m68k_read_memory_32(0x10FEFC);
-        swab(Source, Dest, Taille);
-        Offset = m68k_read_memory_32(0x10FEF4) + (m68k_read_memory_8(0x10FEFC) << 1);
-        Banque = m68k_read_memory_8(0x10FEDB);
-        while (Offset > 0x100000) { Banque++; Offset -= 0x100000; }
-        m68k_write_memory_32(0x10FEF4, Offset);
-        m68k_write_memory_16(0x10FEDB, Banque);
-        break;    
-    }
-}
-
-void cdrom_load_title(void)
-{
-    char jue[4] = JUE;
-    char file[12] = TITLE_X_SYS;
-    u32 size = 0;
-    unsigned char *data;
-    int Readed, x, y;
-
-    file[6] = jue[m68k_read_memory_8(0x10FD83) & 3];
-    data = cd_read_entire_file(file, &size);
-    if (!data) return;
-
-    memcpy(video_paletteram_pc, data, 0x5A0);
-    swab((char *)video_paletteram_pc, (char *)video_paletteram_pc, 0x5A0);
-
-    for (Readed = 0; Readed < 720; Readed++)
-        video_paletteram_pc[Readed] = video_color_lut[video_paletteram_pc[Readed]];
-
-    spr_conv(data + 0x5A0, (unsigned char *)neogeo_spr_memory, size - 0x5A0, video_spr_usage);
-    free(data);
-
-    Readed = 0;
-    for (y = 0; y < 80; y += 16) {
-        for (x = 0; x < 144; x += 16) {
-            video_draw_spr(Readed, Readed, 0, 0, x + 16, y + 16, 15, 16);
-            Readed++;
-        }
-    }
-    blitter();
-
-    memset(neogeo_spr_memory, 0, 4194304);
-    memset(neogeo_fix_memory, 0, 131072);
-    memset(video_spr_usage, 0, 32768);
-    memset(video_fix_usage, 0, 4096);
-}
-
-#define PATCH_Z80(a, b) { \
-    subcpu_memspace[(a)] = (b) & 0xFF; \
-    subcpu_memspace[(a + 1)] = ((b) >> 8) & 0xFF; \
-}
-
-void cdrom_apply_patch(short *source, int offset, int bank)
-{
-    int master_offset = (((bank * 1048576) + offset) / 256) & 0xFFFF;
-    while (*source != 0)
+    // load freesd (libsd replacement)
+    SifExecModuleBuffer(freesdIrx, size_freesdIrx, 0, NULL, &ret);
+    if (ret < 0)
     {
-        PATCH_Z80(source[0], ((source[1] + master_offset) >> 1));
-        PATCH_Z80(source[0] + 2, (((source[2] + master_offset) >> 1) - 1));
-        if ((source[3]) && (source[4]))
-        {
-            PATCH_Z80(source[0] + 5, ((source[3] + master_offset) >> 1));
-            PATCH_Z80(source[0] + 7, (((source[4] + master_offset) >> 1) - 1));
-        }
-        source += 5;
+	printf("Failed to load module: freesd.irx \n");    
+    }
+    // load audsrv irx    
+    SifExecModuleBuffer(audsrvIrx, size_audsrvIrx, 0, NULL, &ret);
+    if (ret < 0)
+    {
+	printf("Failed to load module: audsrv.irx \n");    
     }
 }
